@@ -20,6 +20,7 @@ import seatsio.exceptions.RateLimitExceededException;
 
 import kong.unirest.UnirestException;
 import org.apache.http.conn.ConnectTimeoutException;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import javax.net.ssl.SSLHandshakeException;
@@ -773,6 +774,68 @@ public class IdempotentRetryTest {
         client.withIdempotencyKey(e.idempotencyKey).events.update("anEvent", new UpdateEventParams().withKey("anotherEvent"));
 
         assertThat(sentIdempotencyKeys()).containsExactly(e.idempotencyKey.toString(), e.idempotencyKey.toString());
+    }
+
+    @ParameterizedTest
+    @MethodSource("writesAndRedirects")
+    public void aWriteDoesNotFollowARedirect(String method, int status) throws IOException {
+        String elsewhere = "http://localhost:" + freePort() + "/elsewhere";
+        replyWith(redirect(status, elsewhere));
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(sdkRequest(method)));
+
+        assertThat(server.getRequestCount()).isEqualTo(1);
+        assertThat(clock.sleeps).isZero();
+        assertThat(e.getCause()).isNull();
+        assertThat(e.outcomeIsUnknown()).isTrue();
+        assertThat(e.isSafeToRetryWithSameKey()).isFalse();
+        assertThat(e.idempotencyKey).isEqualTo(UUID.fromString(sentIdempotencyKeys().get(0)));
+    }
+
+    @Test
+    public void aRedirectedWriteIsSafeToRetryWithTheSameKeyWhenTheServerHonorsKeys() throws IOException {
+        String elsewhere = "http://localhost:" + freePort() + "/elsewhere";
+        replyWith(keyStatus(redirect(303, elsewhere), "executed"));
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(sdkRequest("POST")));
+
+        assertThat(server.getRequestCount()).isEqualTo(1);
+        assertThat(e.outcomeIsUnknown()).isTrue();
+        assertThat(e.isSafeToRetryWithSameKey()).isTrue();
+    }
+
+    @Test
+    public void aGetFollowsARedirect() throws InterruptedException {
+        replyWith(redirect(302, "/elsewhere"), json(200, "{\"a\": 1}"));
+
+        String response = wrapper().stringResponse(sdkRequest("GET"));
+
+        assertThat(response).isEqualTo("{\"a\": 1}");
+        assertThat(server.takeRequest().getTarget()).isEqualTo("/");
+        assertThat(server.takeRequest().getTarget()).isEqualTo("/elsewhere");
+    }
+
+    private static Stream<Arguments> writesAndRedirects() {
+        return Stream.of("POST", "DELETE").flatMap(method ->
+                Stream.of(301, 302, 303, 307, 308).map(status -> Arguments.of(method, status)));
+    }
+
+    private HttpRequest<?> sdkRequest(String method) {
+        String url = server.url("/").toString();
+        switch (method) {
+            case "GET":
+                return UnirestWrapper.get(url);
+            case "POST":
+                return UnirestWrapper.post(url).body("{}");
+            case "DELETE":
+                return UnirestWrapper.delete(url).body("{}");
+            default:
+                throw new IllegalArgumentException(method);
+        }
+    }
+
+    private static MockResponse redirect(int status, String location) {
+        return status(status).newBuilder().setHeader("Location", location).build();
     }
 
     private UnirestWrapper wrapper() {

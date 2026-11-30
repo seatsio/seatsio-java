@@ -100,7 +100,7 @@ public class SeatsioException extends RuntimeException {
 
     /**
      * True if the request may or may not have been executed: the response was lost after the request was sent, the server
-     * answered with a 5xx, the key was still in use after all retries (the first request may still succeed),
+     * answered with a 5xx, the server answered a POST or DELETE with a 3xx (redirects aren't followed for those), the key was still in use after all retries (the first request may still succeed),
      * or an earlier attempt may have been executed and the final response is an error that doesn't say.
      * False for a request that never reached the server, and for a 4xx of a request no attempt of which may have run,
      * other than IDEMPOTENCY_KEY_IN_USE.

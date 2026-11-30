@@ -16,9 +16,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 public class UnirestWrapper {
 
-    private static UnirestInstance unirest = new UnirestInstance(new Config()
-            .socketTimeout(10000)
-            .concurrency(200, 200));
+    private static final UnirestInstance reads = new UnirestInstance(config());
+    private static final UnirestInstance writes = new UnirestInstance(config().followRedirects(false));
 
     private static final Set<HttpMethod> SAFE_METHODS = Set.of(HttpMethod.GET, HttpMethod.HEAD, HttpMethod.OPTIONS, HttpMethod.TRACE);
 
@@ -124,23 +123,29 @@ public class UnirestWrapper {
     }
 
     private byte[] processResponse(HttpRequest request, RawResponse response, byte[] responseBody, Call call) {
-        if (response.getStatus() >= 400) {
+        if (call.isError(response)) {
             throw call.error(response, responseBody);
         } else {
             return responseBody;
         }
     }
 
+    private static Config config() {
+        return new Config()
+                .socketTimeout(10000)
+                .concurrency(200, 200);
+    }
+
     public static GetRequest get(String url) {
-        return unirest.get(url);
+        return reads.get(url);
     }
 
     public static HttpRequestWithBody post(String url) {
-        return unirest.post(url);
+        return writes.post(url);
     }
 
     public static HttpRequestWithBody delete(String url) {
-        return unirest.delete(url);
+        return writes.delete(url);
     }
 
     private <T extends HttpRequest> T authenticate(T request, String secretKey, String workspaceKey) {
@@ -157,7 +162,8 @@ public class UnirestWrapper {
     }
 
     public static void reinitializeHttpConnectionPool() {
-        unirest.shutDown(false);
+        reads.shutDown(false);
+        writes.shutDown(false);
     }
 
     static boolean neverSent(UnirestException e) {
@@ -180,6 +186,10 @@ public class UnirestWrapper {
         SeatsioException connectionFailure(UnirestException e);
 
         SeatsioException error(RawResponse response, byte[] responseBody);
+
+        default boolean isError(RawResponse response) {
+            return response.getStatus() >= 400;
+        }
     }
 
     private static class Read implements Call {
@@ -228,10 +238,19 @@ public class UnirestWrapper {
 
         @Override
         public void answered(RawResponse response, byte[] responseBody) {
-            if (ErrorResponse.isIdempotencyKeyInUse(response, responseBody)) {
+            if (ErrorResponse.isIdempotencyKeyInUse(response, responseBody) || isRedirect(response)) {
                 mayHaveRun = true;
             }
             state.remember(IdempotencyKeyStatus.of(response));
+        }
+
+        @Override
+        public boolean isError(RawResponse response) {
+            return isRedirect(response) || Call.super.isError(response);
+        }
+
+        private boolean isRedirect(RawResponse response) {
+            return response.getStatus() >= 300 && response.getStatus() < 400;
         }
 
         @Override
