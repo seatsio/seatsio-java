@@ -131,14 +131,38 @@ public class IdempotentRetryTest {
     }
 
     @Test
-    public void whatOneWriteLearnedAppliesToAllWrites() {
+    public void routesAreRememberedSeparately() {
         UnirestWrapper wrapper = wrapper();
         replyWith(keyStatus(200, "executed"), lostResponse(), status(200));
 
         wrapper.stringResponse(Unirest.post(baseUrl() + "/a").body("{}"));
-        wrapper.stringResponse(request("DELETE"));
+        assertThrows(SeatsioException.class, () -> wrapper.stringResponse(Unirest.post(baseUrl() + "/b").body("{}")));
 
-        assertThat(server.getRequestCount()).isEqualTo(3);
+        assertThat(server.getRequestCount()).isEqualTo(2);
+    }
+
+    @Test
+    public void methodsAreRememberedSeparately() {
+        UnirestWrapper wrapper = wrapper();
+        replyWith(keyStatus(200, "executed"), lostResponse(), status(200));
+
+        wrapper.stringResponse(request("POST"));
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper.stringResponse(request("DELETE")));
+
+        assertThat(server.getRequestCount()).isEqualTo(2);
+        assertThat(e.isSafeToRetryWithSameKey()).isFalse();
+    }
+
+    @Test
+    public void anotherRouteThatIgnoresKeysDoesNotStopRetriesOnThisRoute() {
+        UnirestWrapper wrapper = wrapper();
+        replyWith(keyStatus(200, "executed"), keyStatus(200, "ignored"), lostResponse(), keyStatus(200, "replayed"));
+
+        wrapper.stringResponse(book("event1"));
+        wrapper.stringResponse(Unirest.post(baseUrl() + "/other").body("{}"));
+        wrapper.stringResponse(book("event1"));
+
+        assertThat(server.getRequestCount()).isEqualTo(4);
     }
 
     @ParameterizedTest
@@ -571,6 +595,126 @@ public class IdempotentRetryTest {
     }
 
     @Test
+    public void aLostResponseIsNoLongerSafeToRetryOnceTheKeyMayHaveExpired() {
+        SeatsioException e = lostResponseOnARouteThatHonorsKeys(wrapper());
+
+        clock.now += UnirestWrapper.RETRY_WINDOW_MILLIS;
+        assertThat(e.isSafeToRetryWithSameKey()).isTrue();
+        clock.now += 1;
+        assertThat(e.isSafeToRetryWithSameKey()).isFalse();
+    }
+
+    @Test
+    public void a5xxIsNoLongerSafeToRetryOnceTheKeyMayHaveExpired() {
+        replyWith(keyStatus(error(500, "SOME_ERROR"), "executed"));
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(request("POST")));
+
+        clock.now += UnirestWrapper.RETRY_WINDOW_MILLIS + 1;
+
+        assertThat(e.isSafeToRetryWithSameKey()).isFalse();
+    }
+
+    @Test
+    public void aRequestThatWasNeverSentStaysSafeToRetry() {
+        String url = server.url("/").toString();
+        server.close();
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().maxRetries(0).stringResponse(Unirest.post(url).body("{}")));
+
+        clock.now += Duration.ofHours(1).toMillis();
+
+        assertThat(e.isSafeToRetryWithSameKey()).isTrue();
+    }
+
+    @Test
+    public void aRetryWithTheKeyOfAnExceptionSendsThatKey() {
+        UnirestWrapper wrapper = wrapper();
+        SeatsioException e = lostResponseOnARouteThatHonorsKeys(wrapper);
+        replyWith(keyStatus(200, "replayed"));
+
+        wrapper.withIdempotencyKey(e).stringResponse(request("POST"));
+
+        assertThat(sentIdempotencyKeys().get(2)).isEqualTo(e.idempotencyKey.toString());
+    }
+
+    @Test
+    public void aRetryWithTheKeyOfAnExceptionStopsRetryingWithinTheWindowOfTheFirstCall() {
+        UnirestWrapper wrapper = wrapper();
+        SeatsioException e = lostResponseOnARouteThatHonorsKeys(wrapper);
+        replyWith(3, lostResponse());
+        wrapper.maxRetries(5);
+        clock.now += Duration.ofMinutes(4).toMillis();
+        clock.onSleep = () -> clock.now += Duration.ofMinutes(1).toMillis();
+
+        SeatsioException retryFailure = assertThrows(SeatsioException.class, () -> wrapper.withIdempotencyKey(e).stringResponse(request("POST")));
+
+        assertThat(server.getRequestCount()).isEqualTo(2 + 2);
+        assertThat(retryFailure.outcomeIsUnknown()).isTrue();
+        assertThat(retryFailure.isSafeToRetryWithSameKey()).isFalse();
+    }
+
+    @Test
+    public void aRetryWithTheKeyOfAnExceptionThatIsRateLimitedLeavesTheOutcomeUnknown() {
+        UnirestWrapper wrapper = wrapper();
+        SeatsioException e = lostResponseOnARouteThatHonorsKeys(wrapper);
+        replyWith(error(429, "RATE_LIMIT_EXCEEDED"));
+
+        SeatsioException retryFailure = assertThrows(SeatsioException.class, () -> wrapper.withIdempotencyKey(e).stringResponse(request("POST")));
+
+        assertThat(retryFailure.outcomeIsUnknown()).isTrue();
+        assertThat(retryFailure.isSafeToRetryWithSameKey()).isTrue();
+    }
+
+    @Test
+    public void aRetryWithTheKeyOfAnExceptionIsRefusedOnceTheKeyMayHaveExpired() {
+        UnirestWrapper wrapper = wrapper();
+        SeatsioException e = lostResponseOnARouteThatHonorsKeys(wrapper);
+        clock.now += UnirestWrapper.RETRY_WINDOW_MILLIS + 1;
+
+        assertThrows(IllegalArgumentException.class, () -> wrapper.withIdempotencyKey(e));
+    }
+
+    @Test
+    public void aRetryWithTheKeyOfAnExceptionIsNotSentOnceTheKeyMayHaveExpired() {
+        UnirestWrapper wrapper = wrapper();
+        SeatsioException e = lostResponseOnARouteThatHonorsKeys(wrapper);
+        UnirestWrapper copy = wrapper.withIdempotencyKey(e);
+        clock.now += UnirestWrapper.RETRY_WINDOW_MILLIS + 1;
+
+        assertThrows(IllegalStateException.class, () -> copy.stringResponse(request("POST")));
+
+        assertThat(server.getRequestCount()).isEqualTo(2);
+    }
+
+    @Test
+    public void aRetryWithTheKeyOfAnExceptionThatWasNeverSentHasNoDeadline() {
+        String url = server.url("/").toString();
+        server.close();
+        UnirestWrapper wrapper = wrapper().maxRetries(0);
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper.stringResponse(Unirest.post(url).body("{}")));
+        clock.now += Duration.ofHours(1).toMillis();
+
+        UnirestWrapper copy = wrapper.withIdempotencyKey(e);
+
+        assertThat(copy).isNotNull();
+    }
+
+    @Test
+    public void aRetryWithTheKeyOfAnExceptionThatIsNotSafeToRetryIsRefused() {
+        replyWith(error(400, "SOME_ERROR"));
+        UnirestWrapper wrapper = wrapper();
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper.stringResponse(request("POST")));
+
+        assertThrows(IllegalArgumentException.class, () -> wrapper.withIdempotencyKey(e));
+    }
+
+    private SeatsioException lostResponseOnARouteThatHonorsKeys(UnirestWrapper wrapper) {
+        replyWith(keyStatus(200, "executed"), lostResponse());
+        wrapper.stringResponse(request("POST"));
+        int maxRetries = 0;
+        return assertThrows(SeatsioException.class, () -> wrapper.maxRetries(maxRetries).stringResponse(request("POST")));
+    }
+
+    @Test
     public void getsAreRetriedByTheHttpClientOnlyNotOnTopOfIt() {
         replyWith(APACHE_DEFAULT_ATTEMPTS, lostResponse());
 
@@ -771,7 +915,7 @@ public class IdempotentRetryTest {
                 () -> client.events.update("anEvent", new UpdateEventParams().withKey("anotherEvent")));
 
         assertThat(e.isSafeToRetryWithSameKey()).isTrue();
-        client.withIdempotencyKey(e.idempotencyKey).events.update("anEvent", new UpdateEventParams().withKey("anotherEvent"));
+        client.withIdempotencyKey(e).events.update("anEvent", new UpdateEventParams().withKey("anotherEvent"));
 
         assertThat(sentIdempotencyKeys()).containsExactly(e.idempotencyKey.toString(), e.idempotencyKey.toString());
     }

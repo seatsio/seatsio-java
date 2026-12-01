@@ -8,8 +8,10 @@ import javax.net.ssl.SSLHandshakeException;
 import java.net.ConnectException;
 import java.net.UnknownHostException;
 import java.time.Duration;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -27,6 +29,7 @@ public class UnirestWrapper {
     private final String secretKey;
     private final String workspaceKey;
     private final UUID idempotencyKey;
+    private final IdempotencyKeyWindow keyWindow;
     private final SharedState state;
 
     public UnirestWrapper(String secretKey, String workspaceKey) {
@@ -34,13 +37,14 @@ public class UnirestWrapper {
     }
 
     UnirestWrapper(String secretKey, String workspaceKey, RetryClock clock) {
-        this(secretKey, workspaceKey, null, new SharedState(clock));
+        this(secretKey, workspaceKey, null, null, new SharedState(clock));
     }
 
-    private UnirestWrapper(String secretKey, String workspaceKey, UUID idempotencyKey, SharedState state) {
+    private UnirestWrapper(String secretKey, String workspaceKey, UUID idempotencyKey, IdempotencyKeyWindow keyWindow, SharedState state) {
         this.secretKey = secretKey;
         this.workspaceKey = workspaceKey;
         this.idempotencyKey = idempotencyKey;
+        this.keyWindow = keyWindow;
         this.state = state;
     }
 
@@ -48,7 +52,14 @@ public class UnirestWrapper {
         if (idempotencyKey == null || idempotencyKey.version() != 4 || idempotencyKey.variant() != 2) {
             throw new IllegalArgumentException("Idempotency key " + idempotencyKey + " is not a v4 UUID");
         }
-        return new UnirestWrapper(secretKey, workspaceKey, idempotencyKey, state);
+        return new UnirestWrapper(secretKey, workspaceKey, idempotencyKey, null, state);
+    }
+
+    public UnirestWrapper withIdempotencyKey(SeatsioException e) {
+        if (!e.isSafeToRetryWithSameKey()) {
+            throw new IllegalArgumentException("The request that failed with this exception is not safe to retry with the same idempotency key", e);
+        }
+        return new UnirestWrapper(secretKey, workspaceKey, e.idempotencyKey, e.idempotencyKeyWindow(), state);
     }
 
     public String stringResponse(HttpRequest request) {
@@ -228,12 +239,18 @@ public class UnirestWrapper {
     private class Write implements Call {
 
         private final HttpRequest<?> request;
-        private final long start;
+        private final String route;
+        private final IdempotencyKeyWindow window;
         private boolean mayHaveRun;
 
         Write(HttpRequest<?> request) {
+            if (keyWindow != null && !keyWindow.isOpen()) {
+                throw new IllegalStateException("The server may have forgotten idempotency key " + idempotencyKey + ", so a retry with it could execute the request twice");
+            }
             this.request = request;
-            this.start = state.clock.millis();
+            this.route = request.getHttpMethod() + " " + request.toSummary().getRawPath();
+            this.window = keyWindow != null ? keyWindow : new IdempotencyKeyWindow(state.clock, state.clock.millis());
+            this.mayHaveRun = keyWindow != null;
         }
 
         @Override
@@ -241,7 +258,7 @@ public class UnirestWrapper {
             if (ErrorResponse.isIdempotencyKeyInUse(response, responseBody) || isRedirect(response)) {
                 mayHaveRun = true;
             }
-            state.remember(IdempotencyKeyStatus.of(response));
+            state.remember(route, IdempotencyKeyStatus.of(response));
         }
 
         @Override
@@ -264,46 +281,42 @@ public class UnirestWrapper {
 
         @Override
         public boolean mayRetryAfter(long delay) {
-            return !mayHaveRun || startsWithinRetryWindow(delay);
-        }
-
-        private boolean startsWithinRetryWindow(long delay) {
-            return state.clock.millis() + delay - start <= RETRY_WINDOW_MILLIS;
+            return !mayHaveRun || window.isOpenAfter(delay);
         }
 
         boolean routeHonorsKeys() {
-            return state.honorsKeys();
+            return state.honorsKeys(route);
         }
 
         @Override
         public SeatsioException error(RawResponse response, byte[] responseBody) {
-            return SeatsioException.from(request, response, responseBody, routeHonorsKeys(), mayHaveRun);
+            return SeatsioException.from(request, response, responseBody, routeHonorsKeys(), mayHaveRun, window);
         }
 
         @Override
         public SeatsioException connectionFailure(UnirestException e) {
-            boolean safeToRetryWithSameKey = !mayHaveRun || (routeHonorsKeys() && startsWithinRetryWindow(0));
-            return SeatsioException.fromConnectionFailure(e, request, mayHaveRun, safeToRetryWithSameKey);
+            boolean safeToRetryWithSameKey = !mayHaveRun || routeHonorsKeys();
+            return SeatsioException.fromConnectionFailure(e, request, mayHaveRun, safeToRetryWithSameKey, window);
         }
     }
 
     private static class SharedState {
         final RetryClock clock;
         volatile int maxRetries = 5;
-        private volatile Boolean keysHonored;
+        private final Map<String, Boolean> routesHonoringKeys = new ConcurrentHashMap<>();
 
         SharedState(RetryClock clock) {
             this.clock = clock;
         }
 
-        void remember(IdempotencyKeyStatus status) {
+        void remember(String route, IdempotencyKeyStatus status) {
             if (status != null) {
-                keysHonored = status.keyHonored();
+                routesHonoringKeys.put(route, status.keyHonored());
             }
         }
 
-        boolean honorsKeys() {
-            return Boolean.TRUE.equals(keysHonored);
+        boolean honorsKeys(String route) {
+            return Boolean.TRUE.equals(routesHonoringKeys.get(route));
         }
     }
 }

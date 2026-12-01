@@ -6,6 +6,7 @@ import seatsio.events.BestAvailableObjectsNotFoundException;
 import seatsio.exceptions.RateLimitExceededException;
 import seatsio.util.ErrorResponse;
 import seatsio.util.IdempotencyKeyStatus;
+import seatsio.util.IdempotencyKeyWindow;
 
 import java.util.List;
 import java.util.UUID;
@@ -30,20 +31,22 @@ public class SeatsioException extends RuntimeException {
     public boolean replayed;
     private boolean outcomeIsUnknown;
     private boolean safeToRetryWithSameKey;
+    private IdempotencyKeyWindow idempotencyKeyWindow;
 
     public SeatsioException(String message) {
         super(message);
     }
 
     public SeatsioException(Throwable t, HttpRequest request) {
-        this(t, request, true, false);
+        this(t, request, true, false, null);
     }
 
-    private SeatsioException(Throwable t, HttpRequest request, boolean outcomeIsUnknown, boolean safeToRetryWithSameKey) {
+    private SeatsioException(Throwable t, HttpRequest request, boolean outcomeIsUnknown, boolean safeToRetryWithSameKey, IdempotencyKeyWindow idempotencyKeyWindow) {
         super("Error while executing " + request.getHttpMethod() + " " + request.getUrl(), t);
         this.idempotencyKey = idempotencyKey(request);
         this.outcomeIsUnknown = outcomeIsUnknown;
         this.safeToRetryWithSameKey = safeToRetryWithSameKey && idempotencyKey != null;
+        this.idempotencyKeyWindow = idempotencyKeyWindow;
     }
 
     /**
@@ -53,7 +56,18 @@ public class SeatsioException extends RuntimeException {
      * @param safeToRetryWithSameKey true if a retry with the same idempotency key can't execute the request twice
      */
     public static SeatsioException fromConnectionFailure(Throwable t, HttpRequest request, boolean outcomeIsUnknown, boolean safeToRetryWithSameKey) {
-        return new SeatsioException(t, request, outcomeIsUnknown, safeToRetryWithSameKey);
+        return fromConnectionFailure(t, request, outcomeIsUnknown, safeToRetryWithSameKey, null);
+    }
+
+    /**
+     * A request that got no response.
+     *
+     * @param outcomeIsUnknown       false if the request never reached the server
+     * @param safeToRetryWithSameKey true if a retry with the same idempotency key can't execute the request twice
+     * @param idempotencyKeyWindow   the time during which the server remembers the idempotency key, or null if unknown
+     */
+    public static SeatsioException fromConnectionFailure(Throwable t, HttpRequest request, boolean outcomeIsUnknown, boolean safeToRetryWithSameKey, IdempotencyKeyWindow idempotencyKeyWindow) {
+        return new SeatsioException(t, request, outcomeIsUnknown, safeToRetryWithSameKey, idempotencyKeyWindow);
     }
 
     protected SeatsioException(List<ApiError> errors, String requestId) {
@@ -73,7 +87,7 @@ public class SeatsioException extends RuntimeException {
     }
 
     public static SeatsioException from(HttpRequest request, RawResponse response, byte[] responseBody) {
-        return from(request, response, responseBody, false, false);
+        return from(request, response, responseBody, false, false, null);
     }
 
     /**
@@ -83,6 +97,17 @@ public class SeatsioException extends RuntimeException {
      *                        lost), whatever status the final response has.
      */
     public static SeatsioException from(HttpRequest request, RawResponse response, byte[] responseBody, boolean routeHonorsKeys, boolean mayHaveRun) {
+        return from(request, response, responseBody, routeHonorsKeys, mayHaveRun, null);
+    }
+
+    /**
+     * @param routeHonorsKeys whether the last response of the same route said the server honors idempotency keys for it.
+     *                        Used when this response doesn't say, e.g. a 502 from a proxy.
+     * @param mayHaveRun      whether an earlier attempt of this request may have been executed (e.g. its response was
+     *                        lost), whatever status the final response has.
+     * @param idempotencyKeyWindow the time during which the server remembers the idempotency key, or null if unknown
+     */
+    public static SeatsioException from(HttpRequest request, RawResponse response, byte[] responseBody, boolean routeHonorsKeys, boolean mayHaveRun, IdempotencyKeyWindow idempotencyKeyWindow) {
         SeatsioException exception = create(request, response, responseBody);
         IdempotencyKeyStatus status = IdempotencyKeyStatus.of(response);
         exception.idempotencyKey = idempotencyKey(request);
@@ -95,6 +120,7 @@ public class SeatsioException extends RuntimeException {
                 && exception.idempotencyKey != null
                 && (status == null ? routeHonorsKeys : status.keyHonored())
                 && !exception.replayed;
+        exception.idempotencyKeyWindow = idempotencyKeyWindow;
         return exception;
     }
 
@@ -112,12 +138,20 @@ public class SeatsioException extends RuntimeException {
     /**
      * True if the same call, made again with this exception's idempotencyKey (see SeatsioClient.withIdempotencyKey()),
      * can't execute the request twice and may give a different result. That holds when the request never reached the
-     * server, or when its outcome is unknown and the server honors idempotency keys for it: known from the response or,
-     * when the response was lost, from the last response of the same route. Retry promptly: the server keeps a key for
-     * 10 minutes.
+     * server, or when its outcome is unknown, the server honors idempotency keys for it (known from the response or,
+     * when the response was lost, from the last response of the same route) and the server still remembers the key.
+     * The server keeps a key for 10 minutes, so this turns false 5 minutes after the first attempt of the request.
      */
     public boolean isSafeToRetryWithSameKey() {
-        return safeToRetryWithSameKey;
+        return safeToRetryWithSameKey && (idempotencyKeyWindow() == null || idempotencyKeyWindow().isOpen());
+    }
+
+    /**
+     * The time during which a retry with this exception's idempotencyKey can count on the server remembering the key,
+     * or null when that doesn't matter because the request can't have been executed.
+     */
+    public IdempotencyKeyWindow idempotencyKeyWindow() {
+        return outcomeIsUnknown ? idempotencyKeyWindow : null;
     }
 
     private static UUID idempotencyKey(HttpRequest request) {

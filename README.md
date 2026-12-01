@@ -266,14 +266,16 @@ try {
     client.events.create(chartKey);
 } catch (SeatsioException e) {
     // true when the request never reached the server, or when its outcome is unknown (a lost response, a 5xx,
-    // a 409 IDEMPOTENCY_KEY_IN_USE) and the server honors idempotency keys for it
+    // a 409 IDEMPOTENCY_KEY_IN_USE), the server honors idempotency keys for it, and the server still remembers the key
     if (e.isSafeToRetryWithSameKey()) {
-        client.withIdempotencyKey(e.idempotencyKey).events.create(chartKey);
+        client.withIdempotencyKey(e).events.create(chartKey);
     }
 }
 ```
 
-Retry promptly: after 10 minutes, the server has forgotten the key. The retried request must be identical to the original one, otherwise the server returns an error `422`. Every `POST` and `DELETE` made with the client returned by `withIdempotencyKey()` sends that key, so use it for one operation only. You can also supply your own key, a `UUID`; it must be a v4 UUID (`UUID.randomUUID()` gives you one), otherwise `withIdempotencyKey()` throws an `IllegalArgumentException`.
+Retry promptly: after 10 minutes, the server has forgotten the key, and a retry with it can execute the operation a second time. To stay well clear of that, `isSafeToRetryWithSameKey()` turns false 5 minutes after the first attempt of the failed operation. The client returned by `withIdempotencyKey(e)` keeps to the same deadline: it throws an `IllegalArgumentException` if `e` is no longer safe to retry, and an `IllegalStateException` instead of sending a request (or retrying one) after the deadline.
+
+The retried request must be identical to the original one, otherwise the server returns an error `422`. Every `POST` and `DELETE` made with the client returned by `withIdempotencyKey()` sends that key, so use it for one operation only. You can also supply your own key, a `UUID`, with `withIdempotencyKey(UUID)`; it must be a v4 UUID (`UUID.randomUUID()` gives you one), otherwise `withIdempotencyKey()` throws an `IllegalArgumentException`. The client doesn't know when a key you supply was first sent, so it can't enforce the deadline for it: retry with `withIdempotencyKey(e)` when you have the exception.
 
 ### Automatic retries
 
@@ -283,11 +285,11 @@ The client retries a `POST` or `DELETE` with the same key:
 - when the request never reached the server (connection refused, connect timeout, DNS or TLS failure);
 - when the response was lost after the request was sent, but only if the server has confirmed that it honors idempotency keys for that operation. The client remembers the `Idempotency-Key-Status` of the last response for each operation (for example "book objects in an event", whatever the event), so the first call of an operation is never retried after a lost response, and calls of an operation that answered `ignored` aren't either.
 
-All these retries count against `maxRetries()`. Once an attempt of a request may have been executed (its response was lost, or the key was in use), the client doesn't start a retry more than 5 minutes after the first attempt, well within the lifetime of the key. When the server can't be reached at all (connection refused, DNS or TLS failure, connect timeout), the client stops retrying after 30 seconds, so a call against an unreachable server blocks for at most about 40 seconds with the default settings. A `422` and an invalid key are never retried. The clients returned by `withIdempotencyKey()` share the settings and the memory of the client they were made from.
+All these retries count against `maxRetries()`. Once an attempt of a request may have been executed (its response was lost, or the key was in use), the client doesn't start a retry more than 5 minutes after the first attempt, well within the lifetime of the key. For a client returned by `withIdempotencyKey(e)`, the first attempt is that of the operation that failed with `e`. When the server can't be reached at all (connection refused, DNS or TLS failure, connect timeout), the client stops retrying after 30 seconds, so a call against an unreachable server blocks for at most about 40 seconds with the default settings. A `422` and an invalid key are never retried. The clients returned by `withIdempotencyKey()` share the settings and the memory of the client they were made from.
 
 Because of that memory, create one `SeatsioClient` and share it across your application (it's thread-safe), instead of creating a new one per request. A client that is created per request starts with an empty memory, so it never retries after a lost response, and idempotency can't protect you from executing an operation twice.
 
-There is a small remaining risk: if idempotency is switched off for your company between the last response that said an operation honors keys and a lost response, the retry can execute the operation a second time. The next response with `ignored` corrects the client's memory, so this window is short.
+There is a small remaining risk: if idempotency is switched off for your company between the last response that said an operation honors keys and a lost response, the retry can execute the operation a second time. The next response with `ignored` for that operation corrects the client's memory.
 
 The client stops retrying when its thread is interrupted (the interrupt flag stays set). This applies to all retries, including those after a `429`.
 
