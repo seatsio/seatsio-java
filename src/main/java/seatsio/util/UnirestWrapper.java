@@ -8,10 +8,10 @@ import javax.net.ssl.SSLHandshakeException;
 import java.net.ConnectException;
 import java.net.UnknownHostException;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -241,6 +241,7 @@ public class UnirestWrapper {
         private final HttpRequest<?> request;
         private final String route;
         private final IdempotencyKeyWindow window;
+        private final long ignoredCountAtStart;
         private boolean mayHaveRun;
 
         Write(HttpRequest<?> request) {
@@ -249,6 +250,7 @@ public class UnirestWrapper {
             }
             this.request = request;
             this.route = request.getHttpMethod() + " " + request.toSummary().getRawPath();
+            this.ignoredCountAtStart = state.ignoredCount();
             this.window = keyWindow != null ? keyWindow : new IdempotencyKeyWindow(state.clock, state.clock.millis());
             this.mayHaveRun = keyWindow != null;
         }
@@ -258,7 +260,7 @@ public class UnirestWrapper {
             if (ErrorResponse.isIdempotencyKeyInUse(response, responseBody) || isRedirect(response)) {
                 mayHaveRun = true;
             }
-            state.remember(route, IdempotencyKeyStatus.of(response));
+            state.remember(route, IdempotencyKeyStatus.of(response), ignoredCountAtStart);
         }
 
         @Override
@@ -303,19 +305,31 @@ public class UnirestWrapper {
     private static class SharedState {
         final RetryClock clock;
         volatile int maxRetries = 5;
-        private final Map<String, Boolean> routesHonoringKeys = new ConcurrentHashMap<>();
+        private final Map<String, Boolean> routesHonoringKeys = new HashMap<>();
+        private long ignoredCount;
 
         SharedState(RetryClock clock) {
             this.clock = clock;
         }
 
-        void remember(String route, IdempotencyKeyStatus status) {
-            if (status != null) {
-                routesHonoringKeys.put(route, status.keyHonored());
+        synchronized void remember(String route, IdempotencyKeyStatus status, long ignoredCountAtStart) {
+            if (status == null) {
+                return;
+            }
+            if (!status.keyHonored()) {
+                ignoredCount++;
+                routesHonoringKeys.clear();
+                routesHonoringKeys.put(route, false);
+            } else if (ignoredCountAtStart == ignoredCount) {
+                routesHonoringKeys.put(route, true);
             }
         }
 
-        boolean honorsKeys(String route) {
+        synchronized long ignoredCount() {
+            return ignoredCount;
+        }
+
+        synchronized boolean honorsKeys(String route) {
             return Boolean.TRUE.equals(routesHonoringKeys.get(route));
         }
     }

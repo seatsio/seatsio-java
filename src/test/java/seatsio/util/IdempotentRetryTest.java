@@ -34,6 +34,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -154,15 +155,53 @@ public class IdempotentRetryTest {
     }
 
     @Test
-    public void anotherRouteThatIgnoresKeysDoesNotStopRetriesOnThisRoute() {
+    public void ignoredOnAnyRouteStopsRetriesOnEveryRoute() {
         UnirestWrapper wrapper = wrapper();
         replyWith(keyStatus(200, "executed"), keyStatus(200, "ignored"), lostResponse(), keyStatus(200, "replayed"));
 
         wrapper.stringResponse(book("event1"));
         wrapper.stringResponse(Unirest.post(baseUrl() + "/other").body("{}"));
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper.stringResponse(book("event1")));
+
+        assertThat(server.getRequestCount()).isEqualTo(3);
+        assertThat(e.isSafeToRetryWithSameKey()).isFalse();
+    }
+
+    @Test
+    public void aRouteRelearnsThatItHonorsKeysAfterIgnoredOnAnotherRoute() {
+        UnirestWrapper wrapper = wrapper();
+        replyWith(keyStatus(200, "executed"), keyStatus(200, "ignored"), keyStatus(200, "executed"), lostResponse(), keyStatus(200, "replayed"));
+
+        wrapper.stringResponse(book("event1"));
+        wrapper.stringResponse(Unirest.post(baseUrl() + "/other").body("{}"));
+        wrapper.stringResponse(book("event1"));
         wrapper.stringResponse(book("event1"));
 
-        assertThat(server.getRequestCount()).isEqualTo(4);
+        assertThat(server.getRequestCount()).isEqualTo(5);
+    }
+
+    @Test
+    public void aHonoredStatusThatArrivesAfterIgnoredOfALaterRequestIsNotRemembered() {
+        UnirestWrapper wrapper = wrapper();
+        AtomicInteger books = new AtomicInteger();
+        server.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                if (request.getTarget().startsWith("/other")) {
+                    return keyStatus(200, "ignored");
+                }
+                if (books.incrementAndGet() == 1) {
+                    wrapper.stringResponse(Unirest.post(baseUrl() + "/other").body("{}"));
+                    return keyStatus(200, "executed");
+                }
+                return lostResponse();
+            }
+        });
+
+        wrapper.stringResponse(book("event1"));
+        assertThrows(SeatsioException.class, () -> wrapper.stringResponse(book("event1")));
+
+        assertThat(books.get()).isEqualTo(2);
     }
 
     @ParameterizedTest
