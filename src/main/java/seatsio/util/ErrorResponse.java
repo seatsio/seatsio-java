@@ -25,7 +25,7 @@ public class ErrorResponse {
             if (errorResponse == null) {
                 return null;
             }
-            errorResponse.errors = errorResponse.errors == null ? List.of() : errorResponse.errors.stream().filter(Objects::nonNull).collect(toList());
+            errorResponse.errors = errorResponse.errors == null ? null : errorResponse.errors.stream().filter(Objects::nonNull).collect(toList());
             return errorResponse;
         } catch (JsonParseException e) {
             return null;
@@ -41,7 +41,7 @@ public class ErrorResponse {
     }
 
     public boolean hasErrorCode() {
-        return !errors.isEmpty();
+        return errors != null && !errors.isEmpty();
     }
 
     public String firstErrorCode() {

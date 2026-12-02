@@ -32,7 +32,7 @@ public class ErrorResponseTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"{}", "{\"errors\": []}", "{\"errors\": null}", "{\"errors\": [null]}"})
+    @ValueSource(strings = {"{\"errors\": []}", "{\"errors\": [null]}"})
     public void jsonObjectWithoutAnErrorCodeGivesAGenericMessageAndNoErrors(String body) {
         server.enqueue(json(500, body));
 
@@ -40,6 +40,17 @@ public class ErrorResponseTest {
 
         assertThat(e.getMessage()).isEqualTo("GET " + url() + " resulted in a 500 Server Error response. Body: " + body);
         assertThat(e.errors).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "{\"errors\": null}"})
+    public void jsonObjectWithoutErrorsLeavesErrorsNullAsForANonJsonBody(String body) {
+        server.enqueue(json(500, body));
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> new UnirestWrapper("secretKey", null).stringResponse(get(url())));
+
+        assertThat(e.getMessage()).isEqualTo("GET " + url() + " resulted in a 500 Server Error response. Body: " + body);
+        assertThat(e.errors).isNull();
     }
 
     @Test

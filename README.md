@@ -249,7 +249,7 @@ This exception contains a message string describing what went wrong, and also th
 
 `isSafeToRetryWithSameKey()` tells you whether you can make the same call again with the same key (see [Idempotency](#idempotency)) without risking executing it twice, and whether that could give a different result.
 
-If the server returns an error response without an error code (for example, an empty `errors` array), `errors` is empty, `requestId` is still set if the response contains one, and the message contains the HTTP status and the response body. If the response body is not a JSON object, `errors` and `requestId` are `null`.
+If the server returns an error response without an error code (for example, an empty `errors` array), `errors` is what the server sent (an empty list, or `null` when the response has none), `requestId` is still set if the response contains one, and the message contains the HTTP status and the response body. If the response body is not a JSON object, `errors` and `requestId` are `null`.
 
 ## Idempotency
 
