@@ -233,6 +233,26 @@ public class IdempotentRetryTest {
     }
 
     @Test
+    public void aRetryAfterHeaderLengthensTheWait() {
+        UnirestWrapper wrapper = wrapper();
+        replyWith(error(429, "RATE_LIMIT_EXCEEDED").newBuilder().setHeader("Retry-After", "7").build(), keyStatus(200, "executed"));
+
+        wrapper.stringResponse(request("POST"));
+
+        assertThat(clock.now).isGreaterThanOrEqualTo(7000);
+    }
+
+    @Test
+    public void theWaitIsJitteredAndOverAnUnparsableRetryAfterHeaderIgnored() {
+        UnirestWrapper wrapper = wrapper();
+        replyWith(error(429, "RATE_LIMIT_EXCEEDED").newBuilder().setHeader("Retry-After", "soon").build(), keyStatus(200, "executed"));
+
+        wrapper.stringResponse(request("POST"));
+
+        assertThat(clock.now).isBetween(200L, 400L);
+    }
+
+    @Test
     public void aLostResponseFollowedByRateLimitsLeavesTheOutcomeUnknown() {
         UnirestWrapper wrapper = wrapper().maxRetries(2);
         replyWith(keyStatus(200, "executed"), lostResponse());

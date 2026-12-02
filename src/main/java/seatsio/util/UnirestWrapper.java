@@ -12,6 +12,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -25,6 +26,7 @@ public class UnirestWrapper {
 
     static final long RETRY_WINDOW_MILLIS = Duration.ofMinutes(5).toMillis();
     static final long NEVER_SENT_RETRY_WINDOW_MILLIS = Duration.ofSeconds(30).toMillis();
+    private static final long MAX_RETRY_AFTER_MILLIS = Duration.ofSeconds(30).toMillis();
 
     private final String secretKey;
     private final String workspaceKey;
@@ -93,13 +95,13 @@ public class UnirestWrapper {
                 });
             } catch (UnirestException e) {
                 long deadline = neverSent(e) ? start + NEVER_SENT_RETRY_WINDOW_MILLIS : Long.MAX_VALUE;
-                if (call.failed(e) && waitBeforeRetry(retryCount, call, deadline)) {
+                if (call.failed(e) && waitBeforeRetry(retryCount, call, deadline, 0)) {
                     continue;
                 }
                 throw call.connectionFailure(e);
             }
             call.answered(response.get(), responseBody.get());
-            if (!isRetryable(response.get(), responseBody.get()) || !waitBeforeRetry(retryCount, call, Long.MAX_VALUE)) {
+            if (!isRetryable(response.get(), responseBody.get()) || !waitBeforeRetry(retryCount, call, Long.MAX_VALUE, retryAfterMillis(response.get()))) {
                 return processResponse(request, response.get(), responseBody.get(), call);
             }
         }
@@ -113,11 +115,24 @@ public class UnirestWrapper {
         return SAFE_METHODS.contains(request.getHttpMethod());
     }
 
-    private boolean waitBeforeRetry(int retryCount, Call call, long deadline) {
+    private static long retryAfterMillis(RawResponse response) {
+        String value = response.getHeaders().getFirst("Retry-After");
+        if (value == null) {
+            return 0;
+        }
+        try {
+            return Math.min(Long.parseLong(value.trim()) * 1000, MAX_RETRY_AFTER_MILLIS);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private boolean waitBeforeRetry(int retryCount, Call call, long deadline, long retryAfterMillis) {
         if (retryCount >= state.maxRetries) {
             return false;
         }
-        long delay = (long) Math.pow(2, retryCount + 2) * 100;
+        long backoff = (long) Math.pow(2, retryCount + 2) * 100;
+        long delay = Math.max(backoff / 2 + ThreadLocalRandom.current().nextLong(backoff / 2 + 1), retryAfterMillis);
         if (!call.mayRetryAfter(delay)) {
             return false;
         }
