@@ -251,6 +251,62 @@ public class IdempotentRetryTest {
     }
 
     @Test
+    public void aRetryAfterHeaderIsCappedAtThirtySeconds() {
+        UnirestWrapper wrapper = wrapper();
+        replyWith(error(429, "RATE_LIMIT_EXCEEDED").newBuilder().setHeader("Retry-After", "3600").build(), keyStatus(200, "executed"));
+
+        wrapper.stringResponse(request("POST"));
+
+        assertThat(clock.now).isEqualTo(30_000);
+    }
+
+    @Test
+    public void aClientRetriesWithTheKeyOfAnException() throws InterruptedException {
+        SeatsioClient client = new SeatsioClient("secretKey", null, baseUrl());
+        replyWith(keyStatus(204, "executed"), error(500, "SOME_ERROR"), keyStatus(204, "replayed"));
+
+        client.workspaces.setDefault("workspace1");
+        SeatsioException e = assertThrows(SeatsioException.class, () -> client.workspaces.setDefault("workspace1"));
+        client.withIdempotencyKey(e).workspaces.setDefault("workspace1");
+
+        assertThat(server.getRequestCount()).isEqualTo(3);
+        server.takeRequest();
+        server.takeRequest();
+        String retryKey = server.takeRequest().getHeaders().get(IdempotencyKeyStatus.KEY_HEADER);
+        assertThat(retryKey).isEqualTo(e.idempotencyKey.toString());
+    }
+
+    @Test
+    public void routesAreRememberedSafelyAcrossThreads() throws Exception {
+        UnirestWrapper wrapper = wrapper();
+        int threads = 8;
+        int perThread = 50;
+        server.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                return keyStatus(200, "executed");
+            }
+        });
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(threads);
+        List<java.util.concurrent.Future<?>> futures = new ArrayList<>();
+        for (int t = 0; t < threads; t++) {
+            int id = t;
+            futures.add(pool.submit(() -> {
+                for (int i = 0; i < perThread; i++) {
+                    wrapper.stringResponse(Unirest.post(baseUrl() + "/route-" + id + "-" + i).body("{}"));
+                    wrapper.stringResponse(Unirest.post(baseUrl() + "/route-" + id + "-" + i).body("{}"));
+                }
+            }));
+        }
+        for (java.util.concurrent.Future<?> future : futures) {
+            future.get(30, java.util.concurrent.TimeUnit.SECONDS);
+        }
+        pool.shutdown();
+
+        assertThat(server.getRequestCount()).isEqualTo(threads * perThread * 2);
+    }
+
+    @Test
     public void aRetryAfterHeaderLengthensTheWait() {
         UnirestWrapper wrapper = wrapper();
         replyWith(error(429, "RATE_LIMIT_EXCEEDED").newBuilder().setHeader("Retry-After", "7").build(), keyStatus(200, "executed"));
