@@ -8,7 +8,7 @@ import javax.net.ssl.SSLHandshakeException;
 import java.net.ConnectException;
 import java.net.UnknownHostException;
 import java.time.Duration;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -317,9 +317,15 @@ public class UnirestWrapper {
     }
 
     private static class SharedState {
+        private static final int MAX_REMEMBERED_ROUTES = 1000;
         final RetryClock clock;
         volatile int maxRetries = 5;
-        private final Map<String, Boolean> routesHonoringKeys = new HashMap<>();
+        private final Map<String, Boolean> routesHonoringKeys = new LinkedHashMap<>(16, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+                return size() > MAX_REMEMBERED_ROUTES;
+            }
+        };
         private long ignoredCount;
 
         SharedState(RetryClock clock) {

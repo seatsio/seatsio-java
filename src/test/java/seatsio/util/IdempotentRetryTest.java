@@ -76,6 +76,24 @@ public class IdempotentRetryTest {
     }
 
     @Test
+    public void theOldestRoutesAreForgottenWhenTheMemoryIsFull() {
+        UnirestWrapper wrapper = wrapper();
+        MockResponse[] replies = new MockResponse[1002];
+        java.util.Arrays.fill(replies, keyStatus(200, "executed"));
+        replies[1001] = lostResponse();
+        replyWith(replies);
+
+        wrapper.stringResponse(book("first"));
+        for (int i = 0; i < 1000; i++) {
+            wrapper.stringResponse(Unirest.post(baseUrl() + "/other-" + i).body("{}"));
+        }
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper.stringResponse(book("first")));
+
+        assertThat(server.getRequestCount()).isEqualTo(1002);
+        assertThat(e.isSafeToRetryWithSameKey()).isFalse();
+    }
+
+    @Test
     public void aLostResponseIsNotRetriedOnARouteThatIgnoresKeys() {
         UnirestWrapper wrapper = wrapper();
         replyWith(keyStatus(200, "ignored"), lostResponse());
