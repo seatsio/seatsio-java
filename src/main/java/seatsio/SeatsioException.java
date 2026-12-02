@@ -41,10 +41,6 @@ public class SeatsioException extends RuntimeException {
         this.idempotencyKeyWindow = idempotencyKeyWindow;
     }
 
-    public static SeatsioException fromConnectionFailure(Throwable t, HttpRequest request, boolean outcomeIsUnknown, boolean safeToRetryWithSameKey) {
-        return fromConnectionFailure(t, request, outcomeIsUnknown, safeToRetryWithSameKey, null);
-    }
-
     public static SeatsioException fromConnectionFailure(Throwable t, HttpRequest request, boolean outcomeIsUnknown, boolean safeToRetryWithSameKey, IdempotencyKeyWindow idempotencyKeyWindow) {
         return new SeatsioException(t, request, outcomeIsUnknown, safeToRetryWithSameKey, idempotencyKeyWindow);
     }
@@ -65,14 +61,6 @@ public class SeatsioException extends RuntimeException {
         super(exceptionMessage(request, response, responseBody));
     }
 
-    public static SeatsioException from(HttpRequest request, RawResponse response, byte[] responseBody) {
-        return from(request, response, responseBody, false, false, null);
-    }
-
-    public static SeatsioException from(HttpRequest request, RawResponse response, byte[] responseBody, boolean routeHonorsKeys, boolean mayHaveRun) {
-        return from(request, response, responseBody, routeHonorsKeys, mayHaveRun, null);
-    }
-
     public static SeatsioException from(HttpRequest request, RawResponse response, byte[] responseBody, boolean routeHonorsKeys, boolean mayHaveRun, IdempotencyKeyWindow idempotencyKeyWindow) {
         SeatsioException exception = create(request, response, responseBody);
         IdempotencyKeyStatus status = IdempotencyKeyStatus.of(response);
@@ -82,10 +70,11 @@ public class SeatsioException extends RuntimeException {
         exception.outcomeIsUnknown = response.getStatus() >= 500
                 || ErrorResponse.isIdempotencyKeyInUse(response, responseBody)
                 || (mayHaveRun && !exception.replayed);
-        exception.safeToRetryWithSameKey = exception.outcomeIsUnknown
-                && exception.idempotencyKey != null
-                && (status == null ? routeHonorsKeys : status.keyHonored())
-                && !exception.replayed;
+        boolean keyHonored = status == null ? routeHonorsKeys : status.keyHonored();
+        boolean rejectedBeforeRunning = response.getStatus() == 429 && !exception.outcomeIsUnknown;
+        exception.safeToRetryWithSameKey = exception.idempotencyKey != null
+                && !exception.replayed
+                && (rejectedBeforeRunning || (exception.outcomeIsUnknown && keyHonored));
         exception.idempotencyKeyWindow = idempotencyKeyWindow;
         return exception;
     }

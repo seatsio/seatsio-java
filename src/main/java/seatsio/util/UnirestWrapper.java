@@ -226,12 +226,12 @@ public class UnirestWrapper {
 
         @Override
         public SeatsioException connectionFailure(UnirestException e) {
-            return SeatsioException.fromConnectionFailure(e, request, !neverSent(e), false);
+            return SeatsioException.fromConnectionFailure(e, request, !neverSent(e), false, null);
         }
 
         @Override
         public SeatsioException error(RawResponse response, byte[] responseBody) {
-            return SeatsioException.from(request, response, responseBody, false, false);
+            return SeatsioException.from(request, response, responseBody, false, false, null);
         }
     }
 
