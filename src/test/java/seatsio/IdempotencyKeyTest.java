@@ -155,7 +155,6 @@ public class IdempotencyKeyTest {
 
     private static String sentIdempotencyKey(String httpbinResponse) {
         JsonElement header = JsonParser.parseString(httpbinResponse).getAsJsonObject().getAsJsonObject("headers").get("Idempotency-Key");
-        // httpbingo returns header values as arrays, httpbin as strings
         return header.isJsonArray() ? header.getAsJsonArray().get(0).getAsString() : header.getAsString();
     }
 }

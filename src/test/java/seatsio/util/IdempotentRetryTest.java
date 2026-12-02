@@ -1070,7 +1070,6 @@ public class IdempotentRetryTest {
         try {
             call.run();
         } catch (SeatsioException e) {
-            // expected for some statuses
         }
     }
 

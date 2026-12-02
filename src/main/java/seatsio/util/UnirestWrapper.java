@@ -179,7 +179,6 @@ public class UnirestWrapper {
 
     static boolean neverSent(UnirestException e) {
         Throwable cause = e.getCause();
-        // ConnectTimeoutException is an InterruptedIOException, so it must be checked by type, not by "timeout"
         return cause instanceof ConnectException
                 || cause instanceof ConnectTimeoutException
                 || cause instanceof UnknownHostException
