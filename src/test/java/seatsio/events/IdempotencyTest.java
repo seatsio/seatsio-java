@@ -88,8 +88,8 @@ public class IdempotencyTest extends SeatsioClientTest {
             String proxyUrl = proxy.url("/").toString();
             SeatsioClient clientViaProxy = new SeatsioClient(user.secretKey, null, proxyUrl.substring(0, proxyUrl.length() - 1));
 
-            Event first = clientViaProxy.events.create(chartKey); // the client learns that the route honors idempotency keys
-            Event second = clientViaProxy.events.create(chartKey); // response lost, retried with the same key, replayed
+            Event first = clientViaProxy.events.create(chartKey);
+            Event second = clientViaProxy.events.create(chartKey);
 
             assertThat(proxy.getRequestCount()).isEqualTo(3);
             assertThat(client.events.listAll()).extracting(Event::id).containsExactlyInAnyOrder(first.id(), second.id());
