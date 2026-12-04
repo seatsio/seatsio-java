@@ -19,6 +19,7 @@ import java.util.Set;
 
 import static java.time.temporal.ChronoUnit.MINUTES;
 import static org.assertj.core.api.Assertions.assertThat;
+import static seatsio.events.EventObjectInfo.NO_PRICE_MODIFIER;
 import static seatsio.events.TableBookingMode.BY_SEAT;
 import static seatsio.events.TableBookingMode.BY_TABLE;
 
@@ -166,12 +167,12 @@ public class CreateSeasonTest extends SeatsioClientTest {
                 .withObjectPriceModifiers(Map.of("A-1", "aisle", "A-2", "aisle")));
         Event event = client.seasons.createEvents(season.key(), 1).get(0);
 
-        client.events.update(event.key(), new UpdateEventParams().withObjectPriceModifiers(Map.of("A-2", "NO_PRICE_MODIFIER")));
+        client.events.update(event.key(), new UpdateEventParams().withObjectPriceModifiers(Map.of("A-2", NO_PRICE_MODIFIER)));
 
         Event retrievedEvent = client.events.retrieve(event.key());
         assertThat(retrievedEvent.priceModifiers()).containsExactly(new PriceModifier("aisle", "Aisle", "#00AAFF"));
-        assertThat(retrievedEvent.objectPriceModifiers()).isEqualTo(Map.of("A-1", "aisle", "A-2", "NO_PRICE_MODIFIER"));
-        assertThat(retrievedEvent.ownObjectPriceModifiers()).isEqualTo(Map.of("A-2", "NO_PRICE_MODIFIER"));
+        assertThat(retrievedEvent.objectPriceModifiers()).isEqualTo(Map.of("A-1", "aisle", "A-2", NO_PRICE_MODIFIER));
+        assertThat(retrievedEvent.ownObjectPriceModifiers()).isEqualTo(Map.of("A-2", NO_PRICE_MODIFIER));
         assertThat(retrievedEvent.season().objectPriceModifiers()).isEqualTo(Map.of("A-1", "aisle", "A-2", "aisle"));
     }
 }
