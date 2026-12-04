@@ -95,7 +95,7 @@ public class Events {
     }
 
     public void removePriceModifiers(String eventKey) {
-        update(eventKey, new UpdateEventParams().withPriceModifiers(new ArrayList<>()));
+        update(eventKey, new UpdateEventParams().withPriceModifiers(new ArrayList<>()).withObjectPriceModifiers(Map.of()));
     }
 
     public void removeObjectPriceModifiers(String eventKey) {
