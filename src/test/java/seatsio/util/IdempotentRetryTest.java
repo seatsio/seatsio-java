@@ -813,9 +813,12 @@ public class IdempotentRetryTest {
         UnirestWrapper copy = wrapper.withIdempotencyKey(e);
         clock.now += UnirestWrapper.RETRY_WINDOW_MILLIS + 1;
 
-        assertThrows(IllegalStateException.class, () -> copy.stringResponse(request("POST")));
+        SeatsioException refused = assertThrows(SeatsioException.class, () -> copy.stringResponse(request("POST")));
 
         assertThat(server.getRequestCount()).isEqualTo(2);
+        assertThat(refused.outcomeIsUnknown()).isTrue();
+        assertThat(refused.isSafeToRetryWithSameKey()).isFalse();
+        assertThat(refused.idempotencyKey).isEqualTo(e.idempotencyKey);
     }
 
     @Test
@@ -885,9 +888,19 @@ public class IdempotentRetryTest {
 
     @Test
     public void requestConstructionErrorsAreNotRetried() {
-        assertThrows(SeatsioException.class, () -> wrapper().stringResponse(Unirest.post("unknownProtocol:///x").body("{}")));
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(Unirest.post("unknownProtocol:///x").body("{}")));
+
+        assertThat(e.outcomeIsUnknown()).isFalse();
+        assertThat(e.isSafeToRetryWithSameKey()).isFalse();
+        assertThat(clock.sleeps).isZero();
+    }
+
+    @Test
+    public void aReadRejectedBeforeSendingHasAKnownOutcome() {
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(Unirest.get("unknownProtocol:///x")));
 
         assertThat(clock.sleeps).isZero();
+        assertThat(e.outcomeIsUnknown()).isFalse();
     }
 
     @Test

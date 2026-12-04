@@ -5,6 +5,7 @@ import org.apache.http.conn.ConnectTimeoutException;
 import seatsio.SeatsioException;
 
 import javax.net.ssl.SSLHandshakeException;
+import java.io.IOException;
 import java.net.ConnectException;
 import java.net.UnknownHostException;
 import java.time.Duration;
@@ -94,6 +95,9 @@ public class UnirestWrapper {
                     responseBody.set(response.get().getContentAsBytes());
                 });
             } catch (UnirestException e) {
+                if (rejectedBeforeSending(e)) {
+                    throw call.rejectedBeforeSending(e);
+                }
                 long deadline = neverSent(e) ? start + NEVER_SENT_RETRY_WINDOW_MILLIS : Long.MAX_VALUE;
                 if (call.failed(e) && waitBeforeRetry(retryCount, call, deadline, 0)) {
                     continue;
@@ -200,6 +204,15 @@ public class UnirestWrapper {
                 || cause instanceof SSLHandshakeException;
     }
 
+    static boolean rejectedBeforeSending(UnirestException e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof IOException) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private interface Call {
 
         void answered(RawResponse response, byte[] responseBody);
@@ -209,6 +222,8 @@ public class UnirestWrapper {
         boolean mayRetryAfter(long delay);
 
         SeatsioException connectionFailure(UnirestException e);
+
+        SeatsioException rejectedBeforeSending(UnirestException e);
 
         SeatsioException error(RawResponse response, byte[] responseBody);
 
@@ -245,6 +260,11 @@ public class UnirestWrapper {
         }
 
         @Override
+        public SeatsioException rejectedBeforeSending(UnirestException e) {
+            return SeatsioException.fromConnectionFailure(e, request, false, false, null);
+        }
+
+        @Override
         public SeatsioException error(RawResponse response, byte[] responseBody) {
             return SeatsioException.from(request, response, responseBody, false, false, null);
         }
@@ -260,7 +280,7 @@ public class UnirestWrapper {
 
         Write(HttpRequest<?> request) {
             if (keyWindow != null && !keyWindow.isOpen()) {
-                throw new IllegalStateException("The server may have forgotten idempotency key " + idempotencyKey + ", so a retry with it could execute the request twice");
+                throw SeatsioException.idempotencyKeyMayHaveExpired(idempotencyKey);
             }
             this.request = request;
             this.route = request.getHttpMethod() + " " + request.toSummary().getRawPath();
@@ -302,6 +322,11 @@ public class UnirestWrapper {
 
         boolean routeHonorsKeys() {
             return state.honorsKeys(route);
+        }
+
+        @Override
+        public SeatsioException rejectedBeforeSending(UnirestException e) {
+            return SeatsioException.fromConnectionFailure(e, request, false, false, null);
         }
 
         @Override

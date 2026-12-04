@@ -273,7 +273,7 @@ try {
 }
 ```
 
-Retry promptly: after 10 minutes, the server has forgotten the key, and a retry with it can execute the operation a second time. To stay well clear of that, `isSafeToRetryWithSameKey()` turns false 5 minutes after the first attempt of the failed operation. The client returned by `withIdempotencyKey(e)` keeps to the same deadline: it throws an `IllegalArgumentException` if `e` is no longer safe to retry, and an `IllegalStateException` instead of sending a request (or retrying one) after the deadline.
+Retry promptly: after 10 minutes, the server has forgotten the key, and a retry with it can execute the operation a second time. To stay well clear of that, `isSafeToRetryWithSameKey()` turns false 5 minutes after the first attempt of the failed operation. The client returned by `withIdempotencyKey(e)` keeps to the same deadline: it throws an `IllegalArgumentException` if `e` is no longer safe to retry, and a `SeatsioException` (`outcomeIsUnknown()` true, `isSafeToRetryWithSameKey()` false) instead of sending a request (or retrying one) after the deadline.
 
 The retried request must be identical to the original one, otherwise the server returns an error `422`. Every `POST` and `DELETE` made with the client returned by `withIdempotencyKey()` sends that key, so use it for one operation only. You can also supply your own key, a `UUID`, with `withIdempotencyKey(UUID)`; it must be a v4 UUID (`UUID.randomUUID()` gives you one), otherwise `withIdempotencyKey()` throws an `IllegalArgumentException`. The client doesn't know when a key you supply was first sent, so it can't enforce the deadline for it: retry with `withIdempotencyKey(e)` when you have the exception.
 

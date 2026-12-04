@@ -84,6 +84,13 @@ public class SeatsioException extends RuntimeException {
         return status == IdempotencyKeyStatus.REPLAYED || status == IdempotencyKeyStatus.EXECUTED || status == IdempotencyKeyStatus.REUSED;
     }
 
+    public static SeatsioException idempotencyKeyMayHaveExpired(UUID idempotencyKey) {
+        SeatsioException exception = new SeatsioException("The server may have forgotten idempotency key " + idempotencyKey + ", so a retry with it could execute the request twice");
+        exception.idempotencyKey = idempotencyKey;
+        exception.outcomeIsUnknown = true;
+        return exception;
+    }
+
     public boolean outcomeIsUnknown() {
         return outcomeIsUnknown;
     }
