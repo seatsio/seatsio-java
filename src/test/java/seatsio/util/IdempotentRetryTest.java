@@ -722,7 +722,7 @@ public class IdempotentRetryTest {
         wrapper.stringResponse(request("POST"));
         SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper.stringResponse(request("POST")));
 
-        assertThat(server.getRequestCount()).isEqualTo(1 + 4);
+        assertThat(server.getRequestCount()).isEqualTo(1 + 3);
         assertThat(e.outcomeIsUnknown()).isTrue();
         assertThat(e.isSafeToRetryWithSameKey()).isFalse();
     }
@@ -780,7 +780,7 @@ public class IdempotentRetryTest {
 
         SeatsioException retryFailure = assertThrows(SeatsioException.class, () -> wrapper.withIdempotencyKey(e).stringResponse(request("POST")));
 
-        assertThat(server.getRequestCount()).isEqualTo(2 + 2);
+        assertThat(server.getRequestCount()).isEqualTo(2 + 1);
         assertThat(retryFailure.outcomeIsUnknown()).isTrue();
         assertThat(retryFailure.isSafeToRetryWithSameKey()).isFalse();
     }
@@ -911,6 +911,47 @@ public class IdempotentRetryTest {
         copy.stringResponse(request("POST"));
 
         assertThat(server.getRequestCount()).isEqualTo(5);
+    }
+
+    @Test
+    public void aRetryIsNotSentWhenTheBackoffEndsLateAfterTheWindowClosed() {
+        UnirestWrapper wrapper = wrapper();
+        replyWith(keyStatus(200, "executed"), lostResponse(), lostResponse());
+        clock.onSleep = () -> clock.now += UnirestWrapper.RETRY_WINDOW_MILLIS + 1;
+
+        wrapper.stringResponse(request("POST"));
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper.stringResponse(request("POST")));
+
+        assertThat(server.getRequestCount()).isEqualTo(2);
+        assertThat(clock.sleeps).isEqualTo(1);
+        assertThat(e.outcomeIsUnknown()).isTrue();
+        assertThat(e.isSafeToRetryWithSameKey()).isFalse();
+    }
+
+    @Test
+    public void aNeverSentRetryIsNotSentWhenTheBackoffEndsLateAfterThirtySeconds() {
+        String url = server.url("/").toString();
+        server.close();
+        clock.onSleep = () -> clock.now += Duration.ofSeconds(31).toMillis();
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(Unirest.post(url).body("{}")));
+
+        assertThat(clock.sleeps).isEqualTo(1);
+        assertThat(e.outcomeIsUnknown()).isFalse();
+    }
+
+    @Test
+    public void aWriteThatMayHaveRunIsNotRetriedWhenAnIgnoredAnswerArrivesDuringTheBackoff() {
+        UnirestWrapper wrapper = wrapper();
+        replyWith(keyStatus(200, "executed"), lostResponse(), keyStatus(200, "ignored"), lostResponse());
+        clock.onSleep = () -> wrapper.stringResponse(Unirest.post(baseUrl() + "/other").body("{}"));
+
+        wrapper.stringResponse(request("POST"));
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper.stringResponse(request("POST")));
+
+        assertThat(server.getRequestCount()).isEqualTo(3);
+        assertThat(e.outcomeIsUnknown()).isTrue();
+        assertThat(e.isSafeToRetryWithSameKey()).isFalse();
     }
 
     private SeatsioException lostResponseOnARouteThatHonorsKeys(UnirestWrapper wrapper) {

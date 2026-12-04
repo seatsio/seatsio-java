@@ -145,7 +145,7 @@ public class UnirestWrapper {
         }
         try {
             state.clock.sleep(delay);
-            return true;
+            return call.mayRetryAfter(0) && (deadline == Long.MAX_VALUE || state.clock.millis() <= deadline);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return false;
