@@ -5,6 +5,7 @@ import seatsio.SeatsioClientTest;
 import seatsio.events.ChannelCreationParams;
 import seatsio.events.CreateEventParams;
 import seatsio.events.Event;
+import seatsio.events.PriceModifier;
 import seatsio.seasons.CreateSeasonParams;
 import seatsio.seasons.Season;
 
@@ -418,5 +419,21 @@ public class EventReportsSummaryTest extends SeatsioClientTest {
                 .withByZone(Map.of(NO_ZONE, 230))
                 .build();
         assertThat(report).isEqualTo(Map.of("channel1", channel1Report, NO_CHANNEL, noChannelReport));
+    }
+
+    @Test
+    public void summaryByPriceModifier() {
+        String chartKey = createTestChart();
+        Event event = client.events.create(chartKey, new CreateEventParams()
+                .withPriceModifiers(List.of(new PriceModifier("aisle", "Aisle", "#00AAFF")))
+                .withObjectPriceModifiers(Map.of("A-1", "aisle", "A-2", "aisle")));
+        client.events.book(event.key(), List.of("A-1"));
+
+        Map<String, EventReportSummaryItem> report = client.eventReports.summaryByPriceModifier(event.key());
+
+        assertThat(report.get("aisle").count()).isEqualTo(2);
+        assertThat(report.get("aisle").byStatus()).isEqualTo(Map.of(BOOKED, 1, FREE, 1));
+        assertThat(report.get("aisle").byCategoryKey()).isEqualTo(Map.of("9", 2));
+        assertThat(report.get(NO_PRICE_MODIFIER).count()).isEqualTo(230);
     }
 }

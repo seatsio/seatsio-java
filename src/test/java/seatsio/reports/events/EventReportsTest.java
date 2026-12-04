@@ -3,6 +3,8 @@ package seatsio.reports.events;
 import org.junit.jupiter.api.Test;
 import seatsio.SeatsioClientTest;
 import seatsio.events.*;
+import seatsio.events.CreateEventParams;
+import seatsio.events.PriceModifier;
 import seatsio.holdTokens.HoldToken;
 import seatsio.seasons.CreateSeasonParams;
 import seatsio.seasons.Season;
@@ -15,6 +17,7 @@ import static java.util.Arrays.asList;
 import static org.assertj.core.api.Assertions.assertThat;
 import static seatsio.events.AreaType.GENERAL_ADMISSION;
 import static seatsio.events.EventObjectInfo.*;
+import static seatsio.events.EventObjectInfo.NO_PRICE_MODIFIER;
 import static seatsio.events.TableType.BOOK_BY_TABLE;
 import static seatsio.events.TableBookingConfig.allByTable;
 
@@ -514,5 +517,47 @@ public class EventReportsTest extends SeatsioClientTest {
                 .filter(item -> item.label().equals(label))
                 .findFirst()
                 .orElseThrow();
+    }
+
+    @Test
+    public void reportItemPriceModifier() {
+        String chartKey = createTestChart();
+        Event event = client.events.create(chartKey, new CreateEventParams()
+                .withPriceModifiers(List.of(new PriceModifier("aisle", "Aisle", "#00AAFF")))
+                .withObjectPriceModifiers(Map.of("A-1", "aisle")));
+
+        Map<String, List<EventObjectInfo>> report = client.eventReports.byLabel(event.key());
+
+        assertThat(report.get("A-1").get(0).priceModifierKey()).isEqualTo("aisle");
+        assertThat(report.get("A-1").get(0).priceModifierName()).isEqualTo("Aisle");
+        assertThat(report.get("A-2").get(0).priceModifierKey()).isNull();
+    }
+
+    @Test
+    public void byPriceModifier() {
+        String chartKey = createTestChart();
+        Event event = client.events.create(chartKey, new CreateEventParams()
+                .withPriceModifiers(List.of(new PriceModifier("aisle", "Aisle", "#00AAFF"), new PriceModifier("gold", "Gold", "#FFD700")))
+                .withObjectPriceModifiers(Map.of("A-1", "aisle", "A-2", "aisle", "A-3", "gold")));
+
+        Map<String, List<EventObjectInfo>> report = client.eventReports.byPriceModifier(event.key());
+
+        assertThat(report.get("aisle")).extracting(EventObjectInfo::label).containsExactlyInAnyOrder("A-1", "A-2");
+        assertThat(report.get("gold")).extracting(EventObjectInfo::label).containsExactly("A-3");
+        assertThat(report.get(NO_PRICE_MODIFIER)).hasSize(31);
+    }
+
+    @Test
+    public void bySpecificPriceModifier() {
+        String chartKey = createTestChart();
+        Event event = client.events.create(chartKey, new CreateEventParams()
+                .withPriceModifiers(List.of(new PriceModifier("aisle", "Aisle", "#00AAFF")))
+                .withObjectPriceModifiers(Map.of("A-1", "aisle", "A-2", "aisle")));
+
+        List<EventObjectInfo> report = client.eventReports.byPriceModifier(event.key(), "aisle");
+        List<EventObjectInfo> noPriceModifierReport = client.eventReports.byPriceModifier(event.key(), NO_PRICE_MODIFIER);
+
+        assertThat(report).extracting(EventObjectInfo::label).containsExactlyInAnyOrder("A-1", "A-2");
+        assertThat(noPriceModifierReport).hasSize(32);
     }
 }
