@@ -1,6 +1,7 @@
 package seatsio.reports.events;
 
 import org.junit.jupiter.api.Test;
+import seatsio.SeatsioClient;
 import seatsio.SeatsioClientTest;
 import seatsio.events.CreateEventParams;
 import seatsio.events.Event;
@@ -156,5 +157,20 @@ public class EventReportsDeepSummaryTest extends SeatsioClientTest {
         assertThat(report.get("aisle").bySection().get(NO_SECTION).count()).isEqualTo(2);
         assertThat(report.get("aisle").bySection().get(NO_SECTION).byAvailability().get(NOT_AVAILABLE)).isEqualTo(1);
         assertThat(report.get(NO_PRICE_MODIFIER).count()).isEqualTo(230);
+    }
+
+    @Test
+    public void deepSummaryContainsByPriceModifierWhenPriceModifiersAreEnabled() {
+        String secretKey = secretKeyOfCompanyWithPriceModifiersEnabled();
+        SeatsioClient client = seatsioClient(secretKey);
+        String chartKey = createTestChart("/sampleChart.json", secretKey);
+        Event event = client.events.create(chartKey, new CreateEventParams()
+                .withPriceModifiers(List.of(new PriceModifier("aisle", "Aisle", "#00AAFF")))
+                .withObjectPriceModifiers(Map.of("A-1", "aisle")));
+
+        Map<String, EventReportDeepSummaryItem> report = client.eventReports.deepSummaryByStatus(event.key());
+
+        assertThat(report.get(FREE).byPriceModifier().get("aisle").count()).isEqualTo(1);
+        assertThat(report.get(FREE).byPriceModifier().get("aisle").byCategoryKey()).isEqualTo(Map.of("9", 1));
     }
 }

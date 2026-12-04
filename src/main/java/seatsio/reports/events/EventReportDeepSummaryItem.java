@@ -8,5 +8,6 @@ public record EventReportDeepSummaryItem(int count, Map<String, EventReportSumma
                                          Map<String, EventReportSummaryItem> bySection,
                                          Map<String, EventReportSummaryItem> byAvailability,
                                          Map<String, EventReportSummaryItem> byChannel,
-                                         Map<String, EventReportSummaryItem> byZone) {
+                                         Map<String, EventReportSummaryItem> byZone,
+                                         Map<String, EventReportSummaryItem> byPriceModifier) {
 }
