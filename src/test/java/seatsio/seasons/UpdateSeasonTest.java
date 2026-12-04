@@ -129,4 +129,17 @@ public class UpdateSeasonTest extends SeatsioClientTest {
         Assertions.assertThat(retrievedSeason.objectPriceModifiers()).isNullOrEmpty();
         Assertions.assertThat(retrievedSeason.priceModifiers()).containsExactly(new PriceModifier("aisle", "Aisle", "#00AAFF"));
     }
+
+    @Test
+    public void nullObjectPriceModifiersRemovesThem() {
+        String chartKey = createTestChart();
+        Season season = client.seasons.create(chartKey, new CreateSeasonParams()
+                .withPriceModifiers(List.of(new PriceModifier("aisle", "Aisle", "#00AAFF")))
+                .withObjectPriceModifiers(Map.of("A-1", "aisle")));
+
+        client.seasons.update(season.key(), new UpdateSeasonParams().withObjectPriceModifiers(null));
+
+        Season retrievedSeason = client.seasons.retrieve(season.key());
+        Assertions.assertThat(retrievedSeason.objectPriceModifiers()).isNullOrEmpty();
+    }
 }

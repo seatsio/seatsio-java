@@ -197,4 +197,17 @@ public class UpdateEventTest extends SeatsioClientTest {
         assertThat(retrievedEvent.priceModifiers()).containsExactly(new PriceModifier("aisle", "Aisle", "#00AAFF"));
         assertThat(retrievedEvent.objectPriceModifiers()).isEqualTo(Map.of("A-1", "aisle"));
     }
+
+    @Test
+    public void nullObjectPriceModifiersRemovesThem() {
+        String chartKey = createTestChart();
+        Event event = client.events.create(chartKey, new CreateEventParams()
+                .withPriceModifiers(List.of(new PriceModifier("aisle", "Aisle", "#00AAFF")))
+                .withObjectPriceModifiers(Map.of("A-1", "aisle")));
+
+        client.events.update(event.key(), new UpdateEventParams().withObjectPriceModifiers(null));
+
+        Event retrievedEvent = client.events.retrieve(event.key());
+        assertThat(retrievedEvent.objectPriceModifiers()).isNullOrEmpty();
+    }
 }

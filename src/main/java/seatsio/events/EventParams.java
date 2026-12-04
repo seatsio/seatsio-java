@@ -54,7 +54,7 @@ public abstract class EventParams<T extends EventParams<?>> {
     }
 
     public T withObjectPriceModifiers(Map<String, String> objectPriceModifiers) {
-        this.objectPriceModifiers = objectPriceModifiers;
+        this.objectPriceModifiers = objectPriceModifiers == null ? Map.of() : objectPriceModifiers;
         return (T) this;
     }
 
