@@ -277,6 +277,7 @@ public class UnirestWrapper {
         private final IdempotencyKeyWindow window;
         private final long ignoredCountAtStart;
         private boolean mayHaveRun;
+        private boolean keyInUse;
 
         Write(HttpRequest<?> request) {
             if (keyWindow != null && !keyWindow.isOpen()) {
@@ -291,7 +292,10 @@ public class UnirestWrapper {
 
         @Override
         public void answered(RawResponse response, byte[] responseBody) {
-            if (ErrorResponse.isIdempotencyKeyInUse(response, responseBody) || isRedirect(response)) {
+            if (ErrorResponse.isIdempotencyKeyInUse(response, responseBody)) {
+                keyInUse = true;
+                mayHaveRun = true;
+            } else if (isRedirect(response)) {
                 mayHaveRun = true;
             }
             state.remember(route, IdempotencyKeyStatus.of(response), ignoredCountAtStart);
@@ -317,7 +321,11 @@ public class UnirestWrapper {
 
         @Override
         public boolean mayRetryAfter(long delay) {
-            return !mayHaveRun || window.isOpenAfter(delay);
+            return !mayHaveRun || (window.isOpenAfter(delay) && stillTrustsTheKey());
+        }
+
+        private boolean stillTrustsTheKey() {
+            return state.ignoredCount() == ignoredCountAtStart && (keyInUse || routeHonorsKeys());
         }
 
         boolean routeHonorsKeys() {

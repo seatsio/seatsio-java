@@ -868,6 +868,51 @@ public class IdempotentRetryTest {
         assertThat(e.outcomeIsUnknown()).isTrue();
     }
 
+    @Test
+    public void aWriteThatMayHaveRunIsNotRetriedAfterARetryableAnswerSaysTheKeyWasIgnored() {
+        UnirestWrapper wrapper = wrapper();
+        replyWith(keyStatus(200, "executed"), lostResponse(), keyStatus(error(429, "RATE_LIMIT_EXCEEDED"), "ignored"));
+
+        wrapper.stringResponse(request("POST"));
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper.stringResponse(request("POST")));
+
+        assertThat(server.getRequestCount()).isEqualTo(3);
+        assertThat(clock.sleeps).isEqualTo(1);
+        assertThat(e.outcomeIsUnknown()).isTrue();
+        assertThat(e.isSafeToRetryWithSameKey()).isFalse();
+    }
+
+    @Test
+    public void aClientDerivedFromAnExceptionDoesNotRetryOnceTheRouteNoLongerHonorsKeys() {
+        UnirestWrapper wrapper = wrapper();
+        SeatsioException e = lostResponseOnARouteThatHonorsKeys(wrapper);
+        wrapper.maxRetries(5);
+        replyWith(keyStatus(200, "ignored"));
+        wrapper.stringResponse(Unirest.post(baseUrl() + "/other").body("{}"));
+        UnirestWrapper copy = wrapper.withIdempotencyKey(e);
+        replyWith(error(429, "RATE_LIMIT_EXCEEDED"));
+
+        assertThrows(RateLimitExceededException.class, () -> copy.stringResponse(request("POST")));
+
+        assertThat(server.getRequestCount()).isEqualTo(4);
+        assertThat(clock.sleeps).isZero();
+    }
+
+    @Test
+    public void aClientDerivedFromAnExceptionStillRetriesKeyInUseOnARouteThatIsNotTrusted() {
+        UnirestWrapper wrapper = wrapper();
+        SeatsioException e = lostResponseOnARouteThatHonorsKeys(wrapper);
+        wrapper.maxRetries(5);
+        replyWith(keyStatus(200, "ignored"));
+        wrapper.stringResponse(Unirest.post(baseUrl() + "/other").body("{}"));
+        UnirestWrapper copy = wrapper.withIdempotencyKey(e);
+        replyWith(error(409, "IDEMPOTENCY_KEY_IN_USE"), status(200));
+
+        copy.stringResponse(request("POST"));
+
+        assertThat(server.getRequestCount()).isEqualTo(5);
+    }
+
     private SeatsioException lostResponseOnARouteThatHonorsKeys(UnirestWrapper wrapper) {
         replyWith(keyStatus(200, "executed"), lostResponse());
         wrapper.stringResponse(request("POST"));
