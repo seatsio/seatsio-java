@@ -68,8 +68,9 @@ public class SeatsioException extends RuntimeException {
         exception.idempotencyKeyHonored = status == null ? null : status.keyHonored();
         exception.replayed = status == IdempotencyKeyStatus.REPLAYED;
         exception.outcomeIsUnknown = response.getStatus() >= 500
+                || (response.getStatus() >= 300 && response.getStatus() < 400)
                 || ErrorResponse.isIdempotencyKeyInUse(response, responseBody)
-                || (mayHaveRun && !exception.replayed);
+                || (mayHaveRun && !answeredThisAttempt(status));
         boolean keyHonored = status == null ? routeHonorsKeys : status.keyHonored();
         boolean rejectedBeforeRunning = response.getStatus() == 429 && !exception.outcomeIsUnknown;
         exception.safeToRetryWithSameKey = exception.idempotencyKey != null
@@ -77,6 +78,10 @@ public class SeatsioException extends RuntimeException {
                 && (rejectedBeforeRunning || (exception.outcomeIsUnknown && keyHonored));
         exception.idempotencyKeyWindow = idempotencyKeyWindow;
         return exception;
+    }
+
+    private static boolean answeredThisAttempt(IdempotencyKeyStatus status) {
+        return status == IdempotencyKeyStatus.REPLAYED || status == IdempotencyKeyStatus.EXECUTED || status == IdempotencyKeyStatus.REUSED;
     }
 
     public boolean outcomeIsUnknown() {

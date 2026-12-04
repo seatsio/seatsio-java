@@ -840,6 +840,31 @@ public class IdempotentRetryTest {
         assertThrows(IllegalArgumentException.class, () -> wrapper.withIdempotencyKey(e));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"executed", "reused"})
+    public void anAnswerThatSaysExecutedOrReusedAfterALostResponseHasAKnownOutcome(String keyStatus) {
+        UnirestWrapper wrapper = wrapper();
+        replyWith(keyStatus(200, "executed"), lostResponse(), keyStatus(error(400, "SOME_ERROR"), keyStatus));
+
+        wrapper.stringResponse(request("POST"));
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper.stringResponse(request("POST")));
+
+        assertThat(server.getRequestCount()).isEqualTo(3);
+        assertThat(e.outcomeIsUnknown()).isFalse();
+        assertThat(e.isSafeToRetryWithSameKey()).isFalse();
+    }
+
+    @Test
+    public void anAnswerWithoutAStatusAfterALostResponseStillHasAnUnknownOutcome() {
+        UnirestWrapper wrapper = wrapper();
+        replyWith(keyStatus(200, "executed"), lostResponse(), error(400, "SOME_ERROR"));
+
+        wrapper.stringResponse(request("POST"));
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper.stringResponse(request("POST")));
+
+        assertThat(e.outcomeIsUnknown()).isTrue();
+    }
+
     private SeatsioException lostResponseOnARouteThatHonorsKeys(UnirestWrapper wrapper) {
         replyWith(keyStatus(200, "executed"), lostResponse());
         wrapper.stringResponse(request("POST"));
