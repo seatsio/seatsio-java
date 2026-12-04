@@ -1026,6 +1026,37 @@ public class IdempotentRetryTest {
         assertThat(server.getRequestCount()).isEqualTo(3);
     }
 
+    @Test
+    public void aClientDerivedFromAKnownOutcomeKeepsTheWindowOfAnEarlierWriteWithTheSameKey() {
+        UnirestWrapper chosen = wrapper().withIdempotencyKey(UUID.randomUUID());
+        replyWith(keyStatus(200, "executed"), keyStatus(error(429, "RATE_LIMIT_EXCEEDED"), "executed"), status(200));
+        chosen.stringResponse(request("POST"));
+        clock.now += Duration.ofMinutes(4).toMillis();
+        SeatsioException e = assertThrows(SeatsioException.class, () -> chosen.maxRetries(0).stringResponse(request("POST")));
+        assertThat(e.outcomeIsUnknown()).isFalse();
+        assertThat(e.isSafeToRetryWithSameKey()).isTrue();
+        UnirestWrapper copy = chosen.withIdempotencyKey(e);
+        clock.now += Duration.ofMinutes(1).toMillis() + 1;
+
+        assertThat(e.isSafeToRetryWithSameKey()).isFalse();
+        assertThrows(SeatsioException.class, () -> copy.stringResponse(request("POST")));
+
+        assertThat(server.getRequestCount()).isEqualTo(2);
+    }
+
+    @Test
+    public void aClientDerivedFromA429ThatDidNotRunDoesNotTreatItsWritesAsMayHaveRun() {
+        UnirestWrapper wrapper = wrapper();
+        replyWith(error(429, "RATE_LIMIT_EXCEEDED"), error(429, "RATE_LIMIT_EXCEEDED"), status(200));
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper.maxRetries(0).stringResponse(request("POST")));
+        assertThat(e.outcomeIsUnknown()).isFalse();
+        UnirestWrapper copy = wrapper.maxRetries(5).withIdempotencyKey(e);
+
+        copy.stringResponse(request("POST"));
+
+        assertThat(server.getRequestCount()).isEqualTo(3);
+    }
+
     private SeatsioException lostResponseOnARouteThatHonorsKeys(UnirestWrapper wrapper) {
         replyWith(keyStatus(200, "executed"), lostResponse());
         wrapper.stringResponse(request("POST"));

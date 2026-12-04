@@ -62,7 +62,7 @@ public class UnirestWrapper {
         if (!e.isSafeToRetryWithSameKey()) {
             throw new IllegalArgumentException("The request that failed with this exception is not safe to retry with the same idempotency key", e);
         }
-        return new UnirestWrapper(secretKey, workspaceKey, e.idempotencyKey, new KeyHistory(e.idempotencyKeyWindow()), state);
+        return new UnirestWrapper(secretKey, workspaceKey, e.idempotencyKey, new KeyHistory(e.inheritedIdempotencyKeyWindow()), state);
     }
 
     public String stringResponse(HttpRequest request) {
@@ -267,17 +267,17 @@ public class UnirestWrapper {
 
         @Override
         public SeatsioException connectionFailure(UnirestException e) {
-            return SeatsioException.fromConnectionFailure(e, request, !neverSent(e), false, null);
+            return SeatsioException.fromConnectionFailure(e, request, !neverSent(e), false, null, false);
         }
 
         @Override
         public SeatsioException rejectedBeforeSending(UnirestException e) {
-            return SeatsioException.fromConnectionFailure(e, request, false, false, null);
+            return SeatsioException.fromConnectionFailure(e, request, false, false, null, false);
         }
 
         @Override
         public SeatsioException error(RawResponse response, byte[] responseBody) {
-            return SeatsioException.from(request, response, responseBody, false, false, null);
+            return SeatsioException.from(request, response, responseBody, false, false, null, false);
         }
     }
 
@@ -308,6 +308,10 @@ public class UnirestWrapper {
 
         private IdempotencyKeyWindow window() {
             return keyHistory == null ? ownWindow : keyHistory.earliest(ownWindow);
+        }
+
+        private boolean windowBinds() {
+            return mayHaveRun || window() != ownWindow;
         }
 
         private void reachedTheServer() {
@@ -369,18 +373,18 @@ public class UnirestWrapper {
 
         @Override
         public SeatsioException rejectedBeforeSending(UnirestException e) {
-            return SeatsioException.fromConnectionFailure(e, request, false, false, null);
+            return SeatsioException.fromConnectionFailure(e, request, false, false, null, false);
         }
 
         @Override
         public SeatsioException error(RawResponse response, byte[] responseBody) {
-            return SeatsioException.from(request, response, responseBody, routeHonorsKeys(), mayHaveRun, window());
+            return SeatsioException.from(request, response, responseBody, routeHonorsKeys(), mayHaveRun, window(), windowBinds());
         }
 
         @Override
         public SeatsioException connectionFailure(UnirestException e) {
             boolean safeToRetryWithSameKey = !mayHaveRun || routeHonorsKeys();
-            return SeatsioException.fromConnectionFailure(e, request, mayHaveRun, safeToRetryWithSameKey, window());
+            return SeatsioException.fromConnectionFailure(e, request, mayHaveRun, safeToRetryWithSameKey, window(), windowBinds());
         }
     }
 

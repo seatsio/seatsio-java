@@ -24,25 +24,27 @@ public class SeatsioException extends RuntimeException {
     private boolean outcomeIsUnknown;
     private boolean safeToRetryWithSameKey;
     private IdempotencyKeyWindow idempotencyKeyWindow;
+    private boolean windowBindsRetries;
 
     public SeatsioException(String message) {
         super(message);
     }
 
     public SeatsioException(Throwable t, HttpRequest request) {
-        this(t, request, true, false, null);
+        this(t, request, true, false, null, false);
     }
 
-    private SeatsioException(Throwable t, HttpRequest request, boolean outcomeIsUnknown, boolean safeToRetryWithSameKey, IdempotencyKeyWindow idempotencyKeyWindow) {
+    private SeatsioException(Throwable t, HttpRequest request, boolean outcomeIsUnknown, boolean safeToRetryWithSameKey, IdempotencyKeyWindow idempotencyKeyWindow, boolean windowBindsRetries) {
         super("Error while executing " + request.getHttpMethod() + " " + request.getUrl(), t);
         this.idempotencyKey = idempotencyKey(request);
         this.outcomeIsUnknown = outcomeIsUnknown;
         this.safeToRetryWithSameKey = safeToRetryWithSameKey && idempotencyKey != null;
         this.idempotencyKeyWindow = idempotencyKeyWindow;
+        this.windowBindsRetries = windowBindsRetries;
     }
 
-    public static SeatsioException fromConnectionFailure(Throwable t, HttpRequest request, boolean outcomeIsUnknown, boolean safeToRetryWithSameKey, IdempotencyKeyWindow idempotencyKeyWindow) {
-        return new SeatsioException(t, request, outcomeIsUnknown, safeToRetryWithSameKey, idempotencyKeyWindow);
+    public static SeatsioException fromConnectionFailure(Throwable t, HttpRequest request, boolean outcomeIsUnknown, boolean safeToRetryWithSameKey, IdempotencyKeyWindow idempotencyKeyWindow, boolean windowBindsRetries) {
+        return new SeatsioException(t, request, outcomeIsUnknown, safeToRetryWithSameKey, idempotencyKeyWindow, windowBindsRetries);
     }
 
     protected SeatsioException(List<ApiError> errors, String requestId) {
@@ -61,7 +63,7 @@ public class SeatsioException extends RuntimeException {
         super(exceptionMessage(request, response, responseBody));
     }
 
-    public static SeatsioException from(HttpRequest request, RawResponse response, byte[] responseBody, boolean routeHonorsKeys, boolean mayHaveRun, IdempotencyKeyWindow idempotencyKeyWindow) {
+    public static SeatsioException from(HttpRequest request, RawResponse response, byte[] responseBody, boolean routeHonorsKeys, boolean mayHaveRun, IdempotencyKeyWindow idempotencyKeyWindow, boolean windowBindsRetries) {
         SeatsioException exception = create(request, response, responseBody);
         IdempotencyKeyStatus status = IdempotencyKeyStatus.of(response);
         exception.idempotencyKey = idempotencyKey(request);
@@ -77,6 +79,7 @@ public class SeatsioException extends RuntimeException {
                 && !exception.replayed
                 && (rejectedBeforeRunning || (exception.outcomeIsUnknown && keyHonored));
         exception.idempotencyKeyWindow = idempotencyKeyWindow;
+        exception.windowBindsRetries = windowBindsRetries;
         return exception;
     }
 
@@ -96,11 +99,20 @@ public class SeatsioException extends RuntimeException {
     }
 
     public boolean isSafeToRetryWithSameKey() {
-        return safeToRetryWithSameKey && (idempotencyKeyWindow() == null || idempotencyKeyWindow().isOpen());
+        return safeToRetryWithSameKey && (inheritedIdempotencyKeyWindow() == null || inheritedIdempotencyKeyWindow().isOpen());
     }
 
     public IdempotencyKeyWindow idempotencyKeyWindow() {
         return outcomeIsUnknown ? idempotencyKeyWindow : null;
+    }
+
+    /**
+     * The window a client made with {@code withIdempotencyKey(e)} must keep to. It is wider than
+     * {@link #idempotencyKeyWindow()}: a request with a known outcome can still be bound by the window of an earlier
+     * write with the same key.
+     */
+    public IdempotencyKeyWindow inheritedIdempotencyKeyWindow() {
+        return outcomeIsUnknown || windowBindsRetries ? idempotencyKeyWindow : null;
     }
 
     private static UUID idempotencyKey(HttpRequest request) {
