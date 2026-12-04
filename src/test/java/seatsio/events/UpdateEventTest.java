@@ -6,12 +6,14 @@ import seatsio.charts.Category;
 import seatsio.charts.CategoryKey;
 import seatsio.charts.Chart;
 import seatsio.seasons.CreateSeasonParams;
+import seatsio.seasons.Season;
 
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static seatsio.events.EventObjectInfo.NO_PRICE_MODIFIER;
 import static seatsio.events.TableBookingMode.BY_SEAT;
 import static seatsio.events.TableBookingMode.BY_TABLE;
 
@@ -223,5 +225,22 @@ public class UpdateEventTest extends SeatsioClientTest {
         Event retrievedEvent = client.events.retrieve(event.key());
         assertThat(retrievedEvent.priceModifiers()).isEmpty();
         assertThat(retrievedEvent.objectPriceModifiers()).isNullOrEmpty();
+    }
+
+    @Test
+    public void removePriceModifiersOfEventInSeasonKeepsTheSeasonsPriceModifiers() {
+        String chartKey = createTestChart();
+        Season season = client.seasons.create(chartKey, new CreateSeasonParams()
+                .withPriceModifiers(List.of(new PriceModifier("aisle", "Aisle", "#00AAFF")))
+                .withObjectPriceModifiers(Map.of("A-1", "aisle")));
+        Event event = client.seasons.createEvents(season.key(), 1).get(0);
+        client.events.update(event.key(), new UpdateEventParams().withObjectPriceModifiers(Map.of("A-1", NO_PRICE_MODIFIER)));
+
+        client.events.removePriceModifiers(event.key());
+
+        Event retrievedEvent = client.events.retrieve(event.key());
+        assertThat(retrievedEvent.priceModifiers()).containsExactly(new PriceModifier("aisle", "Aisle", "#00AAFF"));
+        assertThat(retrievedEvent.objectPriceModifiers()).isEqualTo(Map.of("A-1", "aisle"));
+        assertThat(retrievedEvent.ownObjectPriceModifiers()).isNullOrEmpty();
     }
 }
