@@ -166,4 +166,17 @@ public class CreateEventsTest extends SeatsioClientTest {
     private static ForSaleConfig toForSaleConfig(ForSaleConfigParams params) {
         return new ForSaleConfig(params.forSale, params.objects, params.areaPlaces, params.categories);
     }
+
+    @Test
+    public void priceModifiersCanBePassedIn() {
+        String chartKey = createTestChart();
+        List<PriceModifier> priceModifiers = List.of(new PriceModifier("aisle", "Aisle", "#00AAFF"));
+
+        List<Event> events = client.events.create(chartKey, List.of(
+                new CreateEventParams().withPriceModifiers(priceModifiers).withObjectPriceModifiers(Map.of("A-1", "aisle"))
+        ));
+
+        assertThat(events.get(0).priceModifiers()).containsExactly(new PriceModifier("aisle", "Aisle", "#00AAFF"));
+        assertThat(events.get(0).objectPriceModifiers()).isEqualTo(Map.of("A-1", "aisle"));
+    }
 }

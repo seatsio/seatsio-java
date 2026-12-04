@@ -71,6 +71,6 @@ public class EventReportSummaryItemBuilder {
 
     public EventReportSummaryItem build() {
         return new EventReportSummaryItem(count, byStatus, byCategoryKey, byCategoryLabel, bySection, byAvailability,
-                byAvailabilityReason, byChannel, byObjectType, byZone);
+                byAvailabilityReason, byChannel, byObjectType, byZone, null);
     }
 }

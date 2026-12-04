@@ -3,6 +3,7 @@ package seatsio.events;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import com.google.gson.reflect.TypeToken;
 import seatsio.SortDirection;
 import seatsio.charts.Category;
@@ -52,6 +53,8 @@ public class Events {
                 .withPropertyIfNotNull("tableBookingConfig", params.tableBookingConfig)
                 .withPropertyIfNotNull("objectCategories", params.objectCategories, CategoryKey::toJson)
                 .withPropertyIfNotNull("categories", params.getCategoriesAsJson())
+                .withPropertyIfNotNull("priceModifiers", params.priceModifiers, PriceModifier::toJson)
+                .withPropertyIfNotNull("objectPriceModifiers", params.objectPriceModifiers, JsonPrimitive::new)
                 .withPropertyIfNotNull("channels", params.getChannelsAsJson())
                 .withPropertyIfNotNull("forSaleConfig", params.getForSaleConfigAsJson())
                 .buildAsString();
@@ -69,6 +72,8 @@ public class Events {
                 .withPropertyIfNotNull("tableBookingConfig", p.tableBookingConfig)
                 .withPropertyIfNotNull("objectCategories", p.objectCategories, CategoryKey::toJson)
                 .withPropertyIfNotNull("categories", p.getCategoriesAsJson())
+                .withPropertyIfNotNull("priceModifiers", p.priceModifiers, PriceModifier::toJson)
+                .withPropertyIfNotNull("objectPriceModifiers", p.objectPriceModifiers, JsonPrimitive::new)
                 .withPropertyIfNotNull("channels", p.getChannelsAsJson())
                 .withPropertyIfNotNull("forSaleConfig", p.getForSaleConfigAsJson())
                 .build()));
@@ -89,6 +94,18 @@ public class Events {
         update(eventKey, new UpdateEventParams().withCategories(new ArrayList<>()));
     }
 
+    /**
+     * Removes the event's own price modifiers, and the event's own price modifier assignments.
+     * For an event in a season, the season's price modifiers and assignments still apply.
+     */
+    public void removePriceModifiers(String eventKey) {
+        update(eventKey, new UpdateEventParams().withPriceModifiers(new ArrayList<>()).withObjectPriceModifiers(Map.of()));
+    }
+
+    public void removeObjectPriceModifiers(String eventKey) {
+        update(eventKey, new UpdateEventParams().withObjectPriceModifiers(Map.of()));
+    }
+
     public void update(String eventKey, UpdateEventParams params) {
         JsonObjectBuilder request = aJsonObject()
                 .withPropertyIfNotNull("eventKey", params.eventKey)
@@ -97,6 +114,8 @@ public class Events {
                 .withPropertyIfNotNull("tableBookingConfig", params.tableBookingConfig)
                 .withPropertyIfNotNull("objectCategories", params.objectCategories, CategoryKey::toJson)
                 .withPropertyIfNotNull("categories", categoriesAsJson(params.categories))
+                .withPropertyIfNotNull("priceModifiers", params.priceModifiers, PriceModifier::toJson)
+                .withPropertyIfNotNull("objectPriceModifiers", params.objectPriceModifiers, JsonPrimitive::new)
                 .withPropertyIfNotNull("isInThePast", params.isInThePast);
         unirest.stringResponse(post(baseUrl + "/events/{key}")
                 .routeParam("key", eventKey)
