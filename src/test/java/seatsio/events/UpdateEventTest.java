@@ -210,4 +210,16 @@ public class UpdateEventTest extends SeatsioClientTest {
         Event retrievedEvent = client.events.retrieve(event.key());
         assertThat(retrievedEvent.objectPriceModifiers()).isNullOrEmpty();
     }
+
+    @Test
+    public void removePriceModifiers() {
+        String chartKey = createTestChart();
+        Event event = client.events.create(chartKey, new CreateEventParams()
+                .withPriceModifiers(List.of(new PriceModifier("aisle", "Aisle", "#00AAFF"))));
+
+        client.events.removePriceModifiers(event.key());
+
+        Event retrievedEvent = client.events.retrieve(event.key());
+        assertThat(retrievedEvent.priceModifiers()).isEmpty();
+    }
 }
