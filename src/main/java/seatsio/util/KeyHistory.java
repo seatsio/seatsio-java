@@ -1,0 +1,56 @@
+package seatsio.util;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * The writes made with one chosen idempotency key. The server times a key from the first request that reached it,
+ * so every write with that key is bounded by the earliest window among those writes.
+ */
+final class KeyHistory {
+
+    private IdempotencyKeyWindow recorded;
+    private final List<Flight> inFlight = new ArrayList<>();
+
+    KeyHistory(IdempotencyKeyWindow recorded) {
+        this.recorded = recorded;
+    }
+
+    synchronized Flight begin(IdempotencyKeyWindow window) {
+        Flight flight = new Flight(window, earliest(null));
+        inFlight.add(flight);
+        return flight;
+    }
+
+    synchronized void reached(Flight flight) {
+        flight.reached = true;
+    }
+
+    synchronized void finish(Flight flight) {
+        inFlight.remove(flight);
+        if (flight.reached) {
+            recorded = IdempotencyKeyWindow.earliest(recorded, flight.window);
+        }
+    }
+
+    synchronized IdempotencyKeyWindow earliest(IdempotencyKeyWindow own) {
+        IdempotencyKeyWindow earliest = IdempotencyKeyWindow.earliest(own, recorded);
+        for (Flight flight : inFlight) {
+            if (flight.reached) {
+                earliest = IdempotencyKeyWindow.earliest(earliest, flight.window);
+            }
+        }
+        return earliest;
+    }
+
+    static final class Flight {
+        private final IdempotencyKeyWindow window;
+        private boolean reached;
+        final IdempotencyKeyWindow earlier;
+
+        private Flight(IdempotencyKeyWindow window, IdempotencyKeyWindow earlier) {
+            this.window = window;
+            this.earlier = earlier;
+        }
+    }
+}

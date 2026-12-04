@@ -35,6 +35,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -952,6 +953,77 @@ public class IdempotentRetryTest {
         assertThat(server.getRequestCount()).isEqualTo(3);
         assertThat(e.outcomeIsUnknown()).isTrue();
         assertThat(e.isSafeToRetryWithSameKey()).isFalse();
+    }
+
+    @Test
+    public void retriesWithAChosenKeyStopWhenTheWindowOfItsFirstWriteWouldCloseFirst() {
+        UnirestWrapper parent = wrapper();
+        UnirestWrapper chosen = parent.withIdempotencyKey(UUID.randomUUID());
+        replyWith(keyStatus(200, "executed"), keyStatus(200, "executed"), lostResponse(), lostResponse());
+        parent.stringResponse(request("POST"));
+        chosen.stringResponse(request("POST"));
+        clock.now += Duration.ofMinutes(4).toMillis();
+        clock.onSleep = () -> clock.now += Duration.ofMinutes(1).toMillis();
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> chosen.stringResponse(request("POST")));
+
+        assertThat(server.getRequestCount()).isEqualTo(3);
+        assertThat(e.outcomeIsUnknown()).isTrue();
+        assertThat(e.isSafeToRetryWithSameKey()).isFalse();
+    }
+
+    @Test
+    public void aChosenKeyFailsBeforeSendingWhenTheWindowOfItsFirstWriteHasClosed() {
+        UnirestWrapper chosen = wrapper().withIdempotencyKey(UUID.randomUUID());
+        replyWith(keyStatus(200, "executed"), status(200));
+        chosen.stringResponse(request("POST"));
+        clock.now += UnirestWrapper.RETRY_WINDOW_MILLIS + 1;
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> chosen.stringResponse(request("POST")));
+
+        assertThat(server.getRequestCount()).isEqualTo(1);
+        assertThat(e.outcomeIsUnknown()).isTrue();
+        assertThat(e.isSafeToRetryWithSameKey()).isFalse();
+    }
+
+    @Test
+    public void aChosenKeyKeepsTheWindowOfTheEarliestWriteWhenALaterOneIsAnsweredFirst() {
+        UnirestWrapper parent = wrapper().maxRetries(1);
+        UnirestWrapper chosen = parent.withIdempotencyKey(UUID.randomUUID());
+        replyWith(keyStatus(200, "executed"), lostResponse(), keyStatus(200, "executed"), lostResponse());
+        parent.stringResponse(request("POST"));
+        clock.onSleep = () -> {
+            clock.onSleep = () -> {
+            };
+            clock.now += Duration.ofMinutes(4).toMillis();
+            chosen.stringResponse(request("POST"));
+        };
+        assertThrows(SeatsioException.class, () -> chosen.stringResponse(request("POST")));
+        clock.now = UnirestWrapper.RETRY_WINDOW_MILLIS + 1;
+
+        assertThrows(SeatsioException.class, () -> chosen.stringResponse(request("POST")));
+
+        assertThat(server.getRequestCount()).isEqualTo(4);
+    }
+
+    @Test
+    public void aChosenKeyDoesNotRetryAfterTheWindowOfAnEarlierWriteStillInFlight() {
+        UnirestWrapper parent = wrapper();
+        UnirestWrapper chosen = parent.withIdempotencyKey(UUID.randomUUID());
+        replyWith(keyStatus(200, "executed"), lostResponse(), lostResponse(), lostResponse());
+        parent.stringResponse(request("POST"));
+        AtomicReference<SeatsioException> later = new AtomicReference<>();
+        clock.onSleep = () -> {
+            clock.onSleep = () -> clock.now += Duration.ofMinutes(1).toMillis();
+            clock.now += Duration.ofMinutes(4).toMillis();
+            later.set(assertThrows(SeatsioException.class, () -> chosen.stringResponse(request("POST"))));
+        };
+
+        assertThrows(SeatsioException.class, () -> chosen.stringResponse(request("POST")));
+
+        assertThat(later.get().outcomeIsUnknown()).isTrue();
+        assertThat(later.get().isSafeToRetryWithSameKey()).isFalse();
+        assertThat(server.getRequestCount()).isEqualTo(3);
     }
 
     private SeatsioException lostResponseOnARouteThatHonorsKeys(UnirestWrapper wrapper) {

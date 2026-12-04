@@ -10,6 +10,16 @@ public final class IdempotencyKeyWindow {
         this.start = start;
     }
 
+    static IdempotencyKeyWindow earliest(IdempotencyKeyWindow a, IdempotencyKeyWindow b) {
+        if (a == null) {
+            return b;
+        }
+        if (b == null) {
+            return a;
+        }
+        return b.start < a.start ? b : a;
+    }
+
     public boolean isOpen() {
         return isOpenAfter(0);
     }

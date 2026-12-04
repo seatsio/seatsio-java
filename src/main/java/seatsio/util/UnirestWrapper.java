@@ -32,7 +32,7 @@ public class UnirestWrapper {
     private final String secretKey;
     private final String workspaceKey;
     private final UUID idempotencyKey;
-    private final IdempotencyKeyWindow keyWindow;
+    private final KeyHistory keyHistory;
     private final SharedState state;
 
     public UnirestWrapper(String secretKey, String workspaceKey) {
@@ -43,11 +43,11 @@ public class UnirestWrapper {
         this(secretKey, workspaceKey, null, null, new SharedState(clock));
     }
 
-    private UnirestWrapper(String secretKey, String workspaceKey, UUID idempotencyKey, IdempotencyKeyWindow keyWindow, SharedState state) {
+    private UnirestWrapper(String secretKey, String workspaceKey, UUID idempotencyKey, KeyHistory keyHistory, SharedState state) {
         this.secretKey = secretKey;
         this.workspaceKey = workspaceKey;
         this.idempotencyKey = idempotencyKey;
-        this.keyWindow = keyWindow;
+        this.keyHistory = keyHistory;
         this.state = state;
     }
 
@@ -55,14 +55,14 @@ public class UnirestWrapper {
         if (idempotencyKey == null || idempotencyKey.version() != 4 || idempotencyKey.variant() != 2) {
             throw new IllegalArgumentException("Idempotency key " + idempotencyKey + " is not a v4 UUID");
         }
-        return new UnirestWrapper(secretKey, workspaceKey, idempotencyKey, null, state);
+        return new UnirestWrapper(secretKey, workspaceKey, idempotencyKey, new KeyHistory(null), state);
     }
 
     public UnirestWrapper withIdempotencyKey(SeatsioException e) {
         if (!e.isSafeToRetryWithSameKey()) {
             throw new IllegalArgumentException("The request that failed with this exception is not safe to retry with the same idempotency key", e);
         }
-        return new UnirestWrapper(secretKey, workspaceKey, e.idempotencyKey, e.idempotencyKeyWindow(), state);
+        return new UnirestWrapper(secretKey, workspaceKey, e.idempotencyKey, new KeyHistory(e.idempotencyKeyWindow()), state);
     }
 
     public String stringResponse(HttpRequest request) {
@@ -85,6 +85,14 @@ public class UnirestWrapper {
 
     private byte[] execute(HttpRequest request) {
         Call call = isSafe(request) ? new Read(request) : new Write(request);
+        try {
+            return execute(request, call);
+        } finally {
+            call.finished();
+        }
+    }
+
+    private byte[] execute(HttpRequest request, Call call) {
         long start = state.clock.millis();
         for (int retryCount = 0; ; retryCount++) {
             AtomicReference<RawResponse> response = new AtomicReference<>();
@@ -217,6 +225,9 @@ public class UnirestWrapper {
 
         void answered(RawResponse response, byte[] responseBody);
 
+        default void finished() {
+        }
+
         boolean failed(UnirestException e);
 
         boolean mayRetryAfter(long delay);
@@ -274,24 +285,47 @@ public class UnirestWrapper {
 
         private final HttpRequest<?> request;
         private final String route;
-        private final IdempotencyKeyWindow window;
+        private final IdempotencyKeyWindow ownWindow;
+        private final KeyHistory.Flight flight;
         private final long ignoredCountAtStart;
         private boolean mayHaveRun;
         private boolean keyInUse;
 
         Write(HttpRequest<?> request) {
-            if (keyWindow != null && !keyWindow.isOpen()) {
-                throw SeatsioException.idempotencyKeyMayHaveExpired(idempotencyKey);
-            }
             this.request = request;
             this.route = request.getHttpMethod() + " " + request.toSummary().getRawPath();
             this.ignoredCountAtStart = state.ignoredCount();
-            this.window = keyWindow != null ? keyWindow : new IdempotencyKeyWindow(state.clock, state.clock.millis());
-            this.mayHaveRun = keyWindow != null;
+            this.ownWindow = new IdempotencyKeyWindow(state.clock, state.clock.millis());
+            this.flight = keyHistory == null ? null : keyHistory.begin(ownWindow);
+            if (flight != null && flight.earlier != null) {
+                if (!flight.earlier.isOpen()) {
+                    keyHistory.finish(flight);
+                    throw SeatsioException.idempotencyKeyMayHaveExpired(idempotencyKey);
+                }
+                this.mayHaveRun = true;
+            }
+        }
+
+        private IdempotencyKeyWindow window() {
+            return keyHistory == null ? ownWindow : keyHistory.earliest(ownWindow);
+        }
+
+        private void reachedTheServer() {
+            if (flight != null) {
+                keyHistory.reached(flight);
+            }
+        }
+
+        @Override
+        public void finished() {
+            if (flight != null) {
+                keyHistory.finish(flight);
+            }
         }
 
         @Override
         public void answered(RawResponse response, byte[] responseBody) {
+            reachedTheServer();
             if (ErrorResponse.isIdempotencyKeyInUse(response, responseBody)) {
                 keyInUse = true;
                 mayHaveRun = true;
@@ -316,12 +350,13 @@ public class UnirestWrapper {
                 return true;
             }
             mayHaveRun = true;
+            reachedTheServer();
             return routeHonorsKeys();
         }
 
         @Override
         public boolean mayRetryAfter(long delay) {
-            return !mayHaveRun || (window.isOpenAfter(delay) && stillTrustsTheKey());
+            return !mayHaveRun || (window().isOpenAfter(delay) && stillTrustsTheKey());
         }
 
         private boolean stillTrustsTheKey() {
@@ -339,13 +374,13 @@ public class UnirestWrapper {
 
         @Override
         public SeatsioException error(RawResponse response, byte[] responseBody) {
-            return SeatsioException.from(request, response, responseBody, routeHonorsKeys(), mayHaveRun, window);
+            return SeatsioException.from(request, response, responseBody, routeHonorsKeys(), mayHaveRun, window());
         }
 
         @Override
         public SeatsioException connectionFailure(UnirestException e) {
             boolean safeToRetryWithSameKey = !mayHaveRun || routeHonorsKeys();
-            return SeatsioException.fromConnectionFailure(e, request, mayHaveRun, safeToRetryWithSameKey, window);
+            return SeatsioException.fromConnectionFailure(e, request, mayHaveRun, safeToRetryWithSameKey, window());
         }
     }
 
