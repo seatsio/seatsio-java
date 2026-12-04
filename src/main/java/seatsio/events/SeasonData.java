@@ -1,5 +1,7 @@
 package seatsio.events;
 
-public record SeasonData(ForSaleConfig forSaleConfig) {
+import java.util.Map;
+
+public record SeasonData(ForSaleConfig forSaleConfig, Map<String, String> objectPriceModifiers) {
 
 }

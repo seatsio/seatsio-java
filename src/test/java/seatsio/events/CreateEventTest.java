@@ -14,6 +14,7 @@ import java.util.Set;
 import static java.time.temporal.ChronoUnit.MINUTES;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.entry;
+import static org.assertj.core.api.Assertions.tuple;
 import static seatsio.events.TableBookingMode.BY_SEAT;
 import static seatsio.events.TableBookingMode.BY_TABLE;
 
@@ -142,5 +143,34 @@ public class CreateEventTest extends SeatsioClientTest {
 
         ForSaleConfig forSaleConfig = new ForSaleConfig(params.forSale, params.objects, params.areaPlaces, params.categories);
         assertThat(event.forSaleConfig()).isEqualTo(forSaleConfig);
+    }
+
+    @Test
+    public void priceModifiersCanBePassedIn() {
+        String chartKey = createTestChart();
+        List<PriceModifier> priceModifiers = List.of(
+                new PriceModifier("aisle", "Aisle", "#00AAFF"),
+                new PriceModifier("gold", "Gold")
+        );
+
+        Event event = client.events.create(chartKey, new CreateEventParams()
+                .withPriceModifiers(priceModifiers)
+                .withObjectPriceModifiers(Map.of("A-1", "aisle", "A-2", "gold")));
+
+        assertThat(event.priceModifiers()).extracting(PriceModifier::key, PriceModifier::name)
+                .containsExactly(tuple("aisle", "Aisle"), tuple("gold", "Gold"));
+        assertThat(event.priceModifiers().get(0).color()).isEqualTo("#00AAFF");
+        assertThat(event.priceModifiers().get(1).color()).isNotNull();
+        assertThat(event.objectPriceModifiers()).isEqualTo(Map.of("A-1", "aisle", "A-2", "gold"));
+        assertThat(event.ownObjectPriceModifiers()).isEqualTo(Map.of("A-1", "aisle", "A-2", "gold"));
+    }
+
+    @Test
+    public void priceModifiersAreEmptyByDefault() {
+        String chartKey = createTestChart();
+
+        Event event = client.events.create(chartKey);
+
+        assertThat(event.priceModifiers()).isEmpty();
     }
 }
