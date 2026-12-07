@@ -424,6 +424,8 @@ public class IdempotentRetryTest {
         wrapper.stringResponse(request("POST"));
 
         assertThat(server.getRequestCount()).isEqualTo(3);
+        List<String> keys = sentIdempotencyKeys();
+        assertThat(keys.get(2)).isEqualTo(keys.get(1));
     }
 
     @Test
@@ -884,34 +886,108 @@ public class IdempotentRetryTest {
     }
 
     @Test
-    public void aClientDerivedFromAnExceptionDoesNotRetryOnceTheRouteNoLongerHonorsKeys() {
+    public void aClientDerivedFromAnExceptionDoesNotSendOnceTheRouteNoLongerHonorsKeys() {
         UnirestWrapper wrapper = wrapper();
         SeatsioException e = lostResponseOnARouteThatHonorsKeys(wrapper);
         wrapper.maxRetries(5);
         replyWith(keyStatus(200, "ignored"));
         wrapper.stringResponse(Unirest.post(baseUrl() + "/other").body("{}"));
         UnirestWrapper copy = wrapper.withIdempotencyKey(e);
-        replyWith(error(429, "RATE_LIMIT_EXCEEDED"));
+        replyWith(status(200));
 
-        assertThrows(RateLimitExceededException.class, () -> copy.stringResponse(request("POST")));
+        SeatsioException refused = assertThrows(SeatsioException.class, () -> copy.stringResponse(request("POST")));
 
-        assertThat(server.getRequestCount()).isEqualTo(4);
-        assertThat(clock.sleeps).isZero();
+        assertThat(server.getRequestCount()).isEqualTo(3);
+        assertThat(refused.outcomeIsUnknown()).isTrue();
+        assertThat(refused.isSafeToRetryWithSameKey()).isFalse();
+        assertThat(refused.idempotencyKey).isEqualTo(e.idempotencyKey);
     }
 
     @Test
-    public void aClientDerivedFromAnExceptionStillRetriesKeyInUseOnARouteThatIsNotTrusted() {
+    public void aClientDerivedFromAnExceptionDoesNotSendWhenTheRouteStopsHonoringKeysAfterTheCopyWasMade() {
         UnirestWrapper wrapper = wrapper();
         SeatsioException e = lostResponseOnARouteThatHonorsKeys(wrapper);
         wrapper.maxRetries(5);
+        UnirestWrapper copy = wrapper.withIdempotencyKey(e);
+        replyWith(keyStatus(200, "ignored"), status(200));
+        wrapper.stringResponse(Unirest.post(baseUrl() + "/other").body("{}"));
+
+        assertThrows(SeatsioException.class, () -> copy.stringResponse(request("POST")));
+
+        assertThat(server.getRequestCount()).isEqualTo(3);
+    }
+
+    @Test
+    public void aClientDerivedFromAnExceptionStillSendsWhenAnotherRouteWasIgnoredBeforeTheException() {
+        UnirestWrapper wrapper = wrapper();
         replyWith(keyStatus(200, "ignored"));
         wrapper.stringResponse(Unirest.post(baseUrl() + "/other").body("{}"));
+        SeatsioException e = lostResponseOnARouteThatHonorsKeys(wrapper);
         UnirestWrapper copy = wrapper.withIdempotencyKey(e);
+        replyWith(keyStatus(200, "replayed"));
+
+        copy.stringResponse(request("POST"));
+
+        assertThat(server.getRequestCount()).isEqualTo(4);
+    }
+
+    @Test
+    public void aChosenKeyStillRetriesKeyInUseOnARouteThatIsNotTrusted() {
+        UnirestWrapper wrapper = wrapper();
+        replyWith(keyStatus(200, "ignored"));
+        wrapper.stringResponse(Unirest.post(baseUrl() + "/other").body("{}"));
+        UnirestWrapper copy = wrapper.withIdempotencyKey(UUID.randomUUID());
         replyWith(error(409, "IDEMPOTENCY_KEY_IN_USE"), status(200));
 
         copy.stringResponse(request("POST"));
 
-        assertThat(server.getRequestCount()).isEqualTo(5);
+        assertThat(server.getRequestCount()).isEqualTo(3);
+    }
+
+    @Test
+    public void aWriteIsNotRetriedWhenTheBodyFailsAfterAnIgnoredStatus() {
+        UnirestWrapper wrapper = wrapper();
+        replyWith(keyStatus(200, "executed"), keyStatus(truncatedBody(), "ignored"), keyStatus(200, "executed"));
+
+        wrapper.stringResponse(request("POST"));
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper.stringResponse(request("POST")));
+
+        assertThat(server.getRequestCount()).isEqualTo(2);
+        assertThat(e.outcomeIsUnknown()).isTrue();
+        assertThat(e.isSafeToRetryWithSameKey()).isFalse();
+    }
+
+    @Test
+    public void aBodyThatFailsOnARouteWithoutATrustedStatusLeavesTheOutcomeUnknown() {
+        UnirestWrapper wrapper = wrapper();
+        replyWith(truncatedBody());
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper.stringResponse(request("POST")));
+
+        assertThat(server.getRequestCount()).isEqualTo(1);
+        assertThat(e.outcomeIsUnknown()).isTrue();
+        assertThat(e.isSafeToRetryWithSameKey()).isFalse();
+    }
+
+    @Test
+    public void aBodyThatFailsOnAGetIsNotReturnedAsAnEmptyAnswer() {
+        UnirestWrapper wrapper = wrapper();
+        replyWith(truncatedBody());
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper.stringResponse(request("GET")));
+
+        assertThat(e.outcomeIsUnknown()).isTrue();
+    }
+
+    @Test
+    public void aWriteIsStillRetriedWhenTheBodyFailsAfterAHonoredStatus() {
+        UnirestWrapper wrapper = wrapper();
+        replyWith(keyStatus(200, "executed"), keyStatus(truncatedBody(), "executed"), keyStatus(200, "replayed"));
+
+        wrapper.stringResponse(request("POST"));
+        wrapper.stringResponse(request("POST"));
+
+        assertThat(server.getRequestCount()).isEqualTo(3);
     }
 
     @Test
@@ -1420,6 +1496,10 @@ public class IdempotentRetryTest {
 
     private static MockResponse lostResponse() {
         return new MockResponse.Builder().onResponseStart(new SocketEffect.CloseSocket()).build();
+    }
+
+    private static MockResponse truncatedBody() {
+        return new MockResponse.Builder().code(200).body("{}").setHeader("Content-Length", "100").onResponseEnd(new SocketEffect.CloseSocket()).build();
     }
 
     private static MockResponse status(int code) {

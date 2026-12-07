@@ -25,26 +25,28 @@ public class SeatsioException extends RuntimeException {
     private boolean safeToRetryWithSameKey;
     private IdempotencyKeyWindow idempotencyKeyWindow;
     private boolean windowBindsRetries;
+    private long ignoredCountWhenThrown;
 
     public SeatsioException(String message) {
         super(message);
     }
 
     public SeatsioException(Throwable t, HttpRequest request) {
-        this(t, request, true, false, null, false);
+        this(t, request, true, false, null, false, 0);
     }
 
-    private SeatsioException(Throwable t, HttpRequest request, boolean outcomeIsUnknown, boolean safeToRetryWithSameKey, IdempotencyKeyWindow idempotencyKeyWindow, boolean windowBindsRetries) {
+    private SeatsioException(Throwable t, HttpRequest request, boolean outcomeIsUnknown, boolean safeToRetryWithSameKey, IdempotencyKeyWindow idempotencyKeyWindow, boolean windowBindsRetries, long ignoredCountWhenThrown) {
         super("Error while executing " + request.getHttpMethod() + " " + request.getUrl(), t);
         this.idempotencyKey = idempotencyKey(request);
         this.outcomeIsUnknown = outcomeIsUnknown;
         this.safeToRetryWithSameKey = safeToRetryWithSameKey && idempotencyKey != null;
         this.idempotencyKeyWindow = idempotencyKeyWindow;
         this.windowBindsRetries = windowBindsRetries;
+        this.ignoredCountWhenThrown = ignoredCountWhenThrown;
     }
 
-    public static SeatsioException fromConnectionFailure(Throwable t, HttpRequest request, boolean outcomeIsUnknown, boolean safeToRetryWithSameKey, IdempotencyKeyWindow idempotencyKeyWindow, boolean windowBindsRetries) {
-        return new SeatsioException(t, request, outcomeIsUnknown, safeToRetryWithSameKey, idempotencyKeyWindow, windowBindsRetries);
+    public static SeatsioException fromConnectionFailure(Throwable t, HttpRequest request, boolean outcomeIsUnknown, boolean safeToRetryWithSameKey, IdempotencyKeyWindow idempotencyKeyWindow, boolean windowBindsRetries, long ignoredCountWhenThrown) {
+        return new SeatsioException(t, request, outcomeIsUnknown, safeToRetryWithSameKey, idempotencyKeyWindow, windowBindsRetries, ignoredCountWhenThrown);
     }
 
     protected SeatsioException(List<ApiError> errors, String requestId) {
@@ -63,7 +65,7 @@ public class SeatsioException extends RuntimeException {
         super(exceptionMessage(request, response, responseBody));
     }
 
-    public static SeatsioException from(HttpRequest request, RawResponse response, byte[] responseBody, boolean routeHonorsKeys, boolean mayHaveRun, IdempotencyKeyWindow idempotencyKeyWindow, boolean windowBindsRetries) {
+    public static SeatsioException from(HttpRequest request, RawResponse response, byte[] responseBody, boolean routeHonorsKeys, boolean mayHaveRun, IdempotencyKeyWindow idempotencyKeyWindow, boolean windowBindsRetries, long ignoredCountWhenThrown) {
         SeatsioException exception = create(request, response, responseBody);
         IdempotencyKeyStatus status = IdempotencyKeyStatus.of(response);
         exception.idempotencyKey = idempotencyKey(request);
@@ -80,6 +82,7 @@ public class SeatsioException extends RuntimeException {
                 && (rejectedBeforeRunning || (exception.outcomeIsUnknown && keyHonored));
         exception.idempotencyKeyWindow = idempotencyKeyWindow;
         exception.windowBindsRetries = windowBindsRetries;
+        exception.ignoredCountWhenThrown = ignoredCountWhenThrown;
         return exception;
     }
 
@@ -92,6 +95,22 @@ public class SeatsioException extends RuntimeException {
         exception.idempotencyKey = idempotencyKey;
         exception.outcomeIsUnknown = true;
         return exception;
+    }
+
+    public static SeatsioException idempotencyKeyIsNoLongerTrusted(UUID idempotencyKey, long ignoredCountWhenThrown) {
+        SeatsioException exception = new SeatsioException("The server has since reported that it ignores idempotency keys, so a retry with key " + idempotencyKey + " could execute the request twice");
+        exception.idempotencyKey = idempotencyKey;
+        exception.outcomeIsUnknown = true;
+        exception.ignoredCountWhenThrown = ignoredCountWhenThrown;
+        return exception;
+    }
+
+    /**
+     * How many {@code ignored} idempotency key statuses the client had seen when this exception was thrown. A client
+     * made with {@code withIdempotencyKey(e)} refuses to send once it has seen more.
+     */
+    public long ignoredCountWhenThrown() {
+        return ignoredCountWhenThrown;
     }
 
     public boolean outcomeIsUnknown() {
