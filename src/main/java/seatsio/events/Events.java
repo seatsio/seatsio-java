@@ -94,10 +94,6 @@ public class Events {
         update(eventKey, new UpdateEventParams().withCategories(new ArrayList<>()));
     }
 
-    /**
-     * Removes the event's own price modifiers, and the event's own price modifier assignments.
-     * For an event in a season, the season's price modifiers and assignments still apply.
-     */
     public void removePriceModifiers(String eventKey) {
         update(eventKey, new UpdateEventParams().withPriceModifiers(new ArrayList<>()).withObjectPriceModifiers(Map.of()));
     }
