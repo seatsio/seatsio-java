@@ -5,7 +5,9 @@ import java.util.List;
 
 /**
  * The writes made with one chosen idempotency key. The server times a key from the first request that reached it,
- * so every write with that key is bounded by the earliest window among those writes.
+ * so every write with that key is bounded by the earliest window among those writes. A write that is still in
+ * flight counts even before it is known to have reached the server: it may have, and its window starts when it was
+ * sent. Once it finishes without having reached the server, it stops counting.
  */
 final class KeyHistory {
 
@@ -36,9 +38,7 @@ final class KeyHistory {
     synchronized IdempotencyKeyWindow earliest(IdempotencyKeyWindow own) {
         IdempotencyKeyWindow earliest = IdempotencyKeyWindow.earliest(own, recorded);
         for (Flight flight : inFlight) {
-            if (flight.reached) {
-                earliest = IdempotencyKeyWindow.earliest(earliest, flight.window);
-            }
+            earliest = IdempotencyKeyWindow.earliest(earliest, flight.window);
         }
         return earliest;
     }

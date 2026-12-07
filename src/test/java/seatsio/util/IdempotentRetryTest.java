@@ -1103,6 +1103,55 @@ public class IdempotentRetryTest {
     }
 
     @Test
+    public void aChosenKeyFailsBeforeSendingWhenTheWindowOfAWriteStillInFlightHasClosed() {
+        UnirestWrapper chosen = wrapper().withIdempotencyKey(UUID.randomUUID());
+        AtomicReference<SeatsioException> concurrent = new AtomicReference<>();
+        server.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                clock.now += UnirestWrapper.RETRY_WINDOW_MILLIS + 1;
+                concurrent.set(assertThrows(SeatsioException.class, () -> chosen.stringResponse(request("POST"))));
+                return status(200);
+            }
+        });
+
+        chosen.stringResponse(request("POST"));
+
+        assertThat(server.getRequestCount()).isEqualTo(1);
+        assertThat(concurrent.get().outcomeIsUnknown()).isTrue();
+        assertThat(concurrent.get().isSafeToRetryWithSameKey()).isFalse();
+    }
+
+    @Test
+    public void aChosenKeyKeepsTheWindowOfAWriteStillInFlightForALaterConcurrentWrite() {
+        UnirestWrapper parent = wrapper();
+        UnirestWrapper chosen = parent.withIdempotencyKey(UUID.randomUUID());
+        replyWith(keyStatus(200, "executed"));
+        parent.stringResponse(request("POST"));
+        AtomicReference<SeatsioException> concurrent = new AtomicReference<>();
+        server.setDispatcher(new Dispatcher() {
+            private int count;
+
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                if (++count == 1) {
+                    clock.now += Duration.ofMinutes(4).toMillis();
+                    concurrent.set(assertThrows(SeatsioException.class, () -> chosen.stringResponse(request("POST"))));
+                    return status(200);
+                }
+                return lostResponse();
+            }
+        });
+        clock.onSleep = () -> clock.now += Duration.ofMinutes(2).toMillis();
+
+        chosen.stringResponse(request("POST"));
+
+        assertThat(concurrent.get().outcomeIsUnknown()).isTrue();
+        assertThat(concurrent.get().isSafeToRetryWithSameKey()).isFalse();
+        assertThat(server.getRequestCount()).isEqualTo(3);
+    }
+
+    @Test
     public void aClientDerivedFromAKnownOutcomeKeepsTheWindowOfAnEarlierWriteWithTheSameKey() {
         UnirestWrapper chosen = wrapper().withIdempotencyKey(UUID.randomUUID());
         replyWith(keyStatus(200, "executed"), keyStatus(error(429, "RATE_LIMIT_EXCEEDED"), "executed"), status(200));
