@@ -6,6 +6,7 @@ import seatsio.SeatsioClientTest;
 import seatsio.charts.Category;
 import seatsio.charts.CategoryKey;
 import seatsio.charts.Chart;
+import seatsio.events.PriceModifier;
 import seatsio.events.TableBookingConfig;
 
 import java.util.List;
@@ -99,5 +100,46 @@ public class UpdateSeasonTest extends SeatsioClientTest {
         assertThat(retrievedSeason.forSalePropagated).isTrue();
     }
 
+    @Test
+    public void updatePriceModifiers() {
+        String chartKey = createTestChart();
+        Season season = client.seasons.create(chartKey, new CreateSeasonParams()
+                .withPriceModifiers(List.of(new PriceModifier("aisle", "Aisle", "#00AAFF")))
+                .withObjectPriceModifiers(Map.of("A-1", "aisle")));
 
+        client.seasons.update(season.key(), new UpdateSeasonParams()
+                .withPriceModifiers(List.of(new PriceModifier("gold", "Gold", "#FFD700")))
+                .withObjectPriceModifiers(Map.of("A-2", "gold")));
+
+        Season retrievedSeason = client.seasons.retrieve(season.key());
+        Assertions.assertThat(retrievedSeason.priceModifiers()).containsExactly(new PriceModifier("gold", "Gold", "#FFD700"));
+        Assertions.assertThat(retrievedSeason.objectPriceModifiers()).isEqualTo(Map.of("A-2", "gold"));
+    }
+
+    @Test
+    public void removeObjectPriceModifiers() {
+        String chartKey = createTestChart();
+        Season season = client.seasons.create(chartKey, new CreateSeasonParams()
+                .withPriceModifiers(List.of(new PriceModifier("aisle", "Aisle", "#00AAFF")))
+                .withObjectPriceModifiers(Map.of("A-1", "aisle")));
+
+        client.seasons.update(season.key(), new UpdateSeasonParams().withObjectPriceModifiers(Map.of()));
+
+        Season retrievedSeason = client.seasons.retrieve(season.key());
+        Assertions.assertThat(retrievedSeason.objectPriceModifiers()).isNullOrEmpty();
+        Assertions.assertThat(retrievedSeason.priceModifiers()).containsExactly(new PriceModifier("aisle", "Aisle", "#00AAFF"));
+    }
+
+    @Test
+    public void nullObjectPriceModifiersRemovesThem() {
+        String chartKey = createTestChart();
+        Season season = client.seasons.create(chartKey, new CreateSeasonParams()
+                .withPriceModifiers(List.of(new PriceModifier("aisle", "Aisle", "#00AAFF")))
+                .withObjectPriceModifiers(Map.of("A-1", "aisle")));
+
+        client.seasons.update(season.key(), new UpdateSeasonParams().withObjectPriceModifiers(null));
+
+        Season retrievedSeason = client.seasons.retrieve(season.key());
+        Assertions.assertThat(retrievedSeason.objectPriceModifiers()).isNullOrEmpty();
+    }
 }

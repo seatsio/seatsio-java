@@ -5,14 +5,15 @@ import java.util.Map;
 
 public record BestAvailableParams(int number, List<String> categories, String zone, List<String> sections,
                                   List<Map<String, Object>> extraData, List<String> ticketTypes,
-                                  Boolean tryToPreventOrphanSeats, Integer accessibleSeats) {
+                                  Boolean tryToPreventOrphanSeats, Integer accessibleSeats,
+                                  List<String> priceModifiers) {
 
     public BestAvailableParams(int number) {
-        this(number, null, null, null, null, null, null, null);
+        this(number, null, null, null, null, null, null, null, null);
     }
 
     public BestAvailableParams(int number, List<String> categories) {
-        this(number, categories, null, null, null, null, null, null);
+        this(number, categories, null, null, null, null, null, null, null);
     }
 
     public static class Builder {
@@ -25,6 +26,7 @@ public record BestAvailableParams(int number, List<String> categories, String zo
         private List<String> ticketTypes;
         private Boolean tryToPreventOrphanSeats;
         private Integer accessibleSeats;
+        private List<String> priceModifiers;
 
         public Builder withNumber(int number) {
             this.number = number;
@@ -38,6 +40,11 @@ public record BestAvailableParams(int number, List<String> categories, String zo
 
         public Builder withCategories(List<String> categories) {
             this.categories = categories;
+            return this;
+        }
+
+        public Builder withPriceModifiers(List<String> priceModifiers) {
+            this.priceModifiers = priceModifiers;
             return this;
         }
 
@@ -75,7 +82,8 @@ public record BestAvailableParams(int number, List<String> categories, String zo
                     this.extraData,
                     this.ticketTypes,
                     this.tryToPreventOrphanSeats,
-                    this.accessibleSeats
+                    this.accessibleSeats,
+                    this.priceModifiers
             );
         }
     }

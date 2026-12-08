@@ -53,6 +53,6 @@ public class EventReportDeepSummaryItemBuilder {
     }
 
     public EventReportDeepSummaryItem build() {
-        return new EventReportDeepSummaryItem(count, byStatus, byCategoryKey, byCategoryLabel, bySection, byAvailability, byChannel, byZone);
+        return new EventReportDeepSummaryItem(count, byStatus, byCategoryKey, byCategoryLabel, bySection, byAvailability, byChannel, byZone, null);
     }
 }

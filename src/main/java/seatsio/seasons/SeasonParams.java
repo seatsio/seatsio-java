@@ -5,6 +5,7 @@ import seatsio.charts.Category;
 import seatsio.charts.CategoryKey;
 import seatsio.events.ChannelCreationParams;
 import seatsio.events.ForSaleConfigParams;
+import seatsio.events.PriceModifier;
 import seatsio.events.TableBookingConfig;
 
 import java.util.List;
@@ -23,6 +24,8 @@ public abstract class SeasonParams<T extends  SeasonParams<?>> {
     private List<ChannelCreationParams> channels;
     private Map<String, CategoryKey> objectCategories;
     private List<Category> categories;
+    private List<PriceModifier> priceModifiers;
+    private Map<String, String> objectPriceModifiers;
     private ForSaleConfigParams forSaleConfigParams;
     private Boolean forSalePropagated;
 
@@ -98,6 +101,24 @@ public abstract class SeasonParams<T extends  SeasonParams<?>> {
 
     public T withCategories(List<Category> categories) {
         this.categories = categories;
+        return (T) this;
+    }
+
+    public List<PriceModifier> priceModifiers() {
+        return priceModifiers;
+    }
+
+    public T withPriceModifiers(List<PriceModifier> priceModifiers) {
+        this.priceModifiers = priceModifiers;
+        return (T) this;
+    }
+
+    public Map<String, String> objectPriceModifiers() {
+        return objectPriceModifiers;
+    }
+
+    public T withObjectPriceModifiers(Map<String, String> objectPriceModifiers) {
+        this.objectPriceModifiers = objectPriceModifiers == null ? Map.of() : objectPriceModifiers;
         return (T) this;
     }
 

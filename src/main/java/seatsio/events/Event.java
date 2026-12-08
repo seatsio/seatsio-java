@@ -33,6 +33,9 @@ public class Event extends ValueObject {
     private boolean isEventInSeason;
     private Map<String, CategoryKey> objectCategories;
     private List<Category> categories;
+    private List<PriceModifier> priceModifiers;
+    private Map<String, String> objectPriceModifiers;
+    private Map<String, String> ownObjectPriceModifiers;
     private boolean isInThePast;
     private List<String> partialSeasonKeysForEvent;
     private SeasonData season;
@@ -107,6 +110,18 @@ public class Event extends ValueObject {
 
     public List<Category> categories() {
         return categories;
+    }
+
+    public List<PriceModifier> priceModifiers() {
+        return priceModifiers;
+    }
+
+    public Map<String, String> objectPriceModifiers() {
+        return objectPriceModifiers;
+    }
+
+    public Map<String, String> ownObjectPriceModifiers() {
+        return ownObjectPriceModifiers;
     }
 
     public boolean isInThePast() {

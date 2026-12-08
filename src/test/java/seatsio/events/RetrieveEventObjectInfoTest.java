@@ -51,4 +51,19 @@ public class RetrieveEventObjectInfoTest extends SeatsioClientTest {
         assertThat(objectInfo.areaType()).isNull();
     }
 
+    @Test
+    public void priceModifier() {
+        String chartKey = createTestChart();
+        Event event = client.events.create(chartKey, new CreateEventParams()
+                .withPriceModifiers(List.of(new PriceModifier("aisle", "Aisle", "#00AAFF")))
+                .withObjectPriceModifiers(Map.of("A-1", "aisle")));
+
+        EventObjectInfo objectInfo = client.events.retrieveObjectInfo(event.key(), "A-1");
+        EventObjectInfo objectInfoWithoutPriceModifier = client.events.retrieveObjectInfo(event.key(), "A-2");
+
+        assertThat(objectInfo.priceModifierKey()).isEqualTo("aisle");
+        assertThat(objectInfo.priceModifierName()).isEqualTo("Aisle");
+        assertThat(objectInfoWithoutPriceModifier.priceModifierKey()).isNull();
+        assertThat(objectInfoWithoutPriceModifier.priceModifierName()).isNull();
+    }
 }
