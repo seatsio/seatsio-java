@@ -340,7 +340,12 @@ public class UnirestWrapper {
         }
 
         private boolean windowBinds() {
-            return mayHaveRun || window() != ownWindow;
+            return mayHaveRunWithThisKey() || window() != ownWindow;
+        }
+
+        /** Also true when another write with the same chosen key overlapped this one: it may have run. */
+        private boolean mayHaveRunWithThisKey() {
+            return mayHaveRun || (flight != null && keyHistory.othersMayHaveRun(flight));
         }
 
         private void reachedTheServer() {
@@ -395,31 +400,39 @@ public class UnirestWrapper {
 
         @Override
         public boolean mayRetryAfter(long delay) {
-            return !mayHaveRun || (window().isOpenAfter(delay) && stillTrustsTheKey());
+            return !mayHaveRunWithThisKey() || (window().isOpenAfter(delay) && stillTrustsTheKey());
         }
 
         private boolean stillTrustsTheKey() {
-            return state.ignoredCount() == ignoredCountAtStart && (keyInUse || routeHonorsKeys());
+            return keyInUse ? noIgnoredSinceStart() : routeHonorsKeys();
         }
 
+        private boolean noIgnoredSinceStart() {
+            return state.ignoredCount() == ignoredCountAtStart;
+        }
+
+        /**
+         * Trust learned after an {@code ignored} status that arrived while this write was running says nothing about
+         * this write: it may have run while the server ignored keys.
+         */
         boolean routeHonorsKeys() {
-            return state.honorsKeys(route);
+            return noIgnoredSinceStart() && state.honorsKeys(route);
         }
 
         @Override
         public SeatsioException rejectedBeforeSending(UnirestException e) {
-            return SeatsioException.fromConnectionFailure(e, request, false, false, null, false, state.ignoredCount());
+            return SeatsioException.fromConnectionFailure(e, request, false, false, null, false, ignoredCountAtStart);
         }
 
         @Override
         public SeatsioException error(RawResponse response, byte[] responseBody) {
-            return SeatsioException.from(request, response, responseBody, routeHonorsKeys(), mayHaveRun, window(), windowBinds(), state.ignoredCount());
+            return SeatsioException.from(request, response, responseBody, routeHonorsKeys(), mayHaveRun, window(), windowBinds(), ignoredCountAtStart);
         }
 
         @Override
         public SeatsioException connectionFailure(UnirestException e) {
             boolean safeToRetryWithSameKey = !mayHaveRun || routeHonorsKeys();
-            return SeatsioException.fromConnectionFailure(e, request, mayHaveRun, safeToRetryWithSameKey, window(), windowBinds(), state.ignoredCount());
+            return SeatsioException.fromConnectionFailure(e, request, mayHaveRun, safeToRetryWithSameKey, window(), windowBinds(), ignoredCountAtStart);
         }
     }
 

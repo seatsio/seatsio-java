@@ -35,6 +35,11 @@ final class KeyHistory {
         }
     }
 
+    /** Whether another write with this key, besides the active {@code flight}, may have reached the server. */
+    synchronized boolean othersMayHaveRun(Flight flight) {
+        return recorded != null || inFlight.stream().anyMatch(other -> other != flight);
+    }
+
     synchronized IdempotencyKeyWindow earliest(IdempotencyKeyWindow own) {
         IdempotencyKeyWindow earliest = IdempotencyKeyWindow.earliest(own, recorded);
         for (Flight flight : inFlight) {

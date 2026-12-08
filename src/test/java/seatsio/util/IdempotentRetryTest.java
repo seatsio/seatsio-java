@@ -932,6 +932,58 @@ public class IdempotentRetryTest {
     }
 
     @Test
+    public void aLostWriteIsNotSafeToRetryWhenTheRouteIsRelearnedDuringItsBackoff() {
+        UnirestWrapper wrapper = wrapper();
+        replyWith(keyStatus(200, "executed"), lostResponse(), keyStatus(200, "ignored"), keyStatus(200, "executed"));
+        wrapper.stringResponse(request("POST"));
+        clock.onSleep = () -> {
+            clock.onSleep = () -> {
+            };
+            wrapper.stringResponse(Unirest.post(baseUrl() + "/other").body("{}"));
+            wrapper.stringResponse(request("POST"));
+        };
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper.stringResponse(request("POST")));
+
+        assertThat(server.getRequestCount()).isEqualTo(4);
+        assertThat(e.outcomeIsUnknown()).isTrue();
+        assertThat(e.isSafeToRetryWithSameKey()).isFalse();
+        assertThrows(IllegalArgumentException.class, () -> wrapper.withIdempotencyKey(e));
+    }
+
+    @Test
+    public void anAnswerWithoutAStatusAfterALostResponseIsNotSafeToRetryWhenTheRouteWasRelearnedMeanwhile() {
+        UnirestWrapper wrapper = wrapper();
+        replyWith(keyStatus(200, "executed"));
+        wrapper.stringResponse(request("POST"));
+        server.setDispatcher(new Dispatcher() {
+            private int count;
+
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                switch (++count) {
+                    case 1:
+                        return lostResponse();
+                    case 2:
+                        wrapper.stringResponse(Unirest.post(baseUrl() + "/other").body("{}"));
+                        wrapper.stringResponse(request("POST"));
+                        return error(400, "SOME_ERROR");
+                    case 3:
+                        return keyStatus(200, "ignored");
+                    default:
+                        return keyStatus(200, "executed");
+                }
+            }
+        });
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper.stringResponse(request("POST")));
+
+        assertThat(e.outcomeIsUnknown()).isTrue();
+        assertThat(e.isSafeToRetryWithSameKey()).isFalse();
+        assertThrows(IllegalArgumentException.class, () -> wrapper.withIdempotencyKey(e));
+    }
+
+    @Test
     public void aChosenKeyStillRetriesKeyInUseOnARouteThatIsNotTrusted() {
         UnirestWrapper wrapper = wrapper();
         replyWith(keyStatus(200, "ignored"));
@@ -1149,6 +1201,29 @@ public class IdempotentRetryTest {
         assertThat(concurrent.get().outcomeIsUnknown()).isTrue();
         assertThat(concurrent.get().isSafeToRetryWithSameKey()).isFalse();
         assertThat(server.getRequestCount()).isEqualTo(3);
+    }
+
+    @Test
+    public void aRateLimitedWriteStopsRetryingAtTheWindowOnceAConcurrentWriteWithTheSameKeyRan() {
+        UnirestWrapper chosen = wrapper().withIdempotencyKey(UUID.randomUUID());
+        server.setDispatcher(new Dispatcher() {
+            private int count;
+
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                int current = ++count;
+                if (current == 1) {
+                    chosen.stringResponse(request("POST"));
+                }
+                return current == 2 ? keyStatus(200, "executed") : error(429, "RATE_LIMIT_EXCEEDED");
+            }
+        });
+        clock.onSleep = () -> clock.now += Duration.ofMinutes(6).toMillis();
+
+        SeatsioException e = assertThrows(RateLimitExceededException.class, () -> chosen.maxRetries(20).stringResponse(request("POST")));
+
+        assertThat(server.getRequestCount()).isEqualTo(2);
+        assertThat(e.isSafeToRetryWithSameKey()).isFalse();
     }
 
     @Test
