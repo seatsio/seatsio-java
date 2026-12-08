@@ -1227,6 +1227,48 @@ public class IdempotentRetryTest {
     }
 
     @Test
+    public void aRateLimitedWriteHasAnUnknownOutcomeWhenAConcurrentWriteWithTheSameKeyLostItsResponse() {
+        UnirestWrapper chosen = wrapper().withIdempotencyKey(UUID.randomUUID());
+        server.setDispatcher(new Dispatcher() {
+            private int count;
+
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                if (++count == 1) {
+                    assertThrows(SeatsioException.class, () -> chosen.stringResponse(request("POST")));
+                    return error(429, "RATE_LIMIT_EXCEEDED");
+                }
+                return lostResponse();
+            }
+        });
+
+        SeatsioException e = assertThrows(RateLimitExceededException.class, () -> chosen.maxRetries(0).stringResponse(request("POST")));
+
+        assertThat(e.outcomeIsUnknown()).isTrue();
+        assertThat(e.isSafeToRetryWithSameKey()).isFalse();
+        assertThrows(IllegalArgumentException.class, () -> chosen.withIdempotencyKey(e));
+    }
+
+    @Test
+    public void aWriteThatWasNeverSentHasAnUnknownOutcomeWhenAConcurrentWriteWithTheSameKeyLostItsResponse() throws Exception {
+        UnirestWrapper chosen = wrapper().withIdempotencyKey(UUID.randomUUID());
+        replyWith(lostResponse(), lostResponse(), lostResponse(), lostResponse());
+        clock.onSleep = () -> {
+            clock.onSleep = () -> {
+            };
+            assertThrows(SeatsioException.class, () -> chosen.stringResponse(request("POST")));
+        };
+        HttpRequest<?> unreachable = Unirest.post("http://localhost:" + freePort() + "/").body("{}");
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> chosen.maxRetries(1).stringResponse(unreachable));
+
+        assertThat(clock.sleeps).isEqualTo(1);
+        assertThat(e.outcomeIsUnknown()).isTrue();
+        assertThat(e.isSafeToRetryWithSameKey()).isFalse();
+        assertThrows(IllegalArgumentException.class, () -> chosen.withIdempotencyKey(e));
+    }
+
+    @Test
     public void aClientDerivedFromAKnownOutcomeKeepsTheWindowOfAnEarlierWriteWithTheSameKey() {
         UnirestWrapper chosen = wrapper().withIdempotencyKey(UUID.randomUUID());
         replyWith(keyStatus(200, "executed"), keyStatus(error(429, "RATE_LIMIT_EXCEEDED"), "executed"), status(200));

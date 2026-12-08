@@ -426,13 +426,14 @@ public class UnirestWrapper {
 
         @Override
         public SeatsioException error(RawResponse response, byte[] responseBody) {
-            return SeatsioException.from(request, response, responseBody, routeHonorsKeys(), mayHaveRun, window(), windowBinds(), ignoredCountAtStart);
+            return SeatsioException.from(request, response, responseBody, routeHonorsKeys(), mayHaveRunWithThisKey(), window(), windowBinds(), ignoredCountAtStart);
         }
 
         @Override
         public SeatsioException connectionFailure(UnirestException e) {
-            boolean safeToRetryWithSameKey = !mayHaveRun || routeHonorsKeys();
-            return SeatsioException.fromConnectionFailure(e, request, mayHaveRun, safeToRetryWithSameKey, window(), windowBinds(), ignoredCountAtStart);
+            boolean operationMayHaveRun = mayHaveRunWithThisKey();
+            boolean safeToRetryWithSameKey = !operationMayHaveRun || routeHonorsKeys();
+            return SeatsioException.fromConnectionFailure(e, request, operationMayHaveRun, safeToRetryWithSameKey, window(), windowBinds(), ignoredCountAtStart);
         }
     }
 
