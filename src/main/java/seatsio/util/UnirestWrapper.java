@@ -107,6 +107,7 @@ public class UnirestWrapper {
             try {
                 request.thenConsume(r -> {
                     response.set((RawResponse) r);
+                    call.headersArrived(response.get());
                     try {
                         responseBody.set(response.get().getContentAsBytes());
                     } catch (RuntimeException e) {
@@ -243,6 +244,10 @@ public class UnirestWrapper {
     }
 
     private interface Call {
+
+        /** Called before the body is read, so that what the headers say is known to other calls while it is. */
+        default void headersArrived(RawResponse response) {
+        }
 
         void answered(RawResponse response, byte[] responseBody);
 
@@ -395,6 +400,11 @@ public class UnirestWrapper {
         }
 
         @Override
+        public void headersArrived(RawResponse response) {
+            state.remember(route, IdempotencyKeyStatus.of(response), ignoredCountAtStart);
+        }
+
+        @Override
         public void answered(RawResponse response, byte[] responseBody) {
             reachedTheServer(response);
             if (ErrorResponse.isIdempotencyKeyInUse(response, responseBody)) {
@@ -403,13 +413,11 @@ public class UnirestWrapper {
             } else if (isRedirect(response)) {
                 mayHaveRun = true;
             }
-            state.remember(route, IdempotencyKeyStatus.of(response), ignoredCountAtStart);
         }
 
         @Override
         public void answeredWithoutBody(RawResponse response) {
             reachedTheServer(response);
-            state.remember(route, IdempotencyKeyStatus.of(response), ignoredCountAtStart);
         }
 
         @Override

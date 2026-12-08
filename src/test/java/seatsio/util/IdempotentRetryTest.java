@@ -874,6 +874,36 @@ public class IdempotentRetryTest {
     }
 
     @Test
+    public void anIgnoredStatusStopsRetriesOfOtherWritesBeforeItsBodyHasBeenRead() throws Exception {
+        UnirestWrapper wrapper = wrapper();
+        MockResponse ignoredWithASlowBody = keyStatus(200, "ignored").newBuilder().body("{}    ").throttleBody(1, 500, TimeUnit.MILLISECONDS).build();
+        replyWith(keyStatus(200, "executed"), lostResponse(), ignoredWithASlowBody, status(200));
+        wrapper.stringResponse(request("POST"));
+        AtomicReference<Thread> slowWrite = new AtomicReference<>();
+        clock.onSleep = () -> {
+            clock.onSleep = () -> {
+            };
+            Thread thread = new Thread(() -> wrapper.stringResponse(Unirest.post(baseUrl() + "/other").body("{}")));
+            slowWrite.set(thread);
+            thread.start();
+            try {
+                server.takeRequest();
+                server.takeRequest();
+                server.takeRequest(5, TimeUnit.SECONDS);
+                Thread.sleep(300);
+            } catch (InterruptedException e) {
+                throw new RuntimeException(e);
+            }
+        };
+
+        assertThrows(SeatsioException.class, () -> wrapper.stringResponse(request("POST")));
+        slowWrite.get().join();
+
+        assertThat(clock.sleeps).isEqualTo(1);
+        assertThat(server.getRequestCount()).isEqualTo(3);
+    }
+
+    @Test
     public void aClientMadeFromARateLimitedExceptionDoesNotSendWhenASiblingMayHaveRunOnARouteThatIsNotTrusted() {
         UnirestWrapper wrapper = wrapper().maxRetries(0);
         replyWith(error(429, "RATE_LIMIT_EXCEEDED"), lostResponse(), status(200));
