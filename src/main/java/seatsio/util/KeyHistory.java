@@ -18,6 +18,11 @@ final class KeyHistory {
         this.recorded = recorded;
     }
 
+    /** Bounds every write with this key by {@code window} too, e.g. that of the exception a client was made from. */
+    synchronized void inherit(IdempotencyKeyWindow window) {
+        recorded = IdempotencyKeyWindow.earliest(recorded, window);
+    }
+
     synchronized Flight begin(IdempotencyKeyWindow window) {
         Flight flight = new Flight(window, earliest(null));
         inFlight.add(flight);

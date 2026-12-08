@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.WeakHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -21,7 +22,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 public class UnirestWrapper {
 
     private static final UnirestInstance reads = new UnirestInstance(config());
-    private static final UnirestInstance writes = new UnirestInstance(config().followRedirects(false));
+    // Every resend of a write must go through the checks in execute(), so the HTTP client must not resend on its own
+    private static final UnirestInstance writes = new UnirestInstance(config().followRedirects(false).automaticRetries(false));
 
     private static final Set<HttpMethod> SAFE_METHODS = Set.of(HttpMethod.GET, HttpMethod.HEAD, HttpMethod.OPTIONS, HttpMethod.TRACE);
 
@@ -64,7 +66,9 @@ public class UnirestWrapper {
         if (!e.isSafeToRetryWithSameKey()) {
             throw new IllegalArgumentException("The request that failed with this exception is not safe to retry with the same idempotency key", e);
         }
-        return new UnirestWrapper(secretKey, workspaceKey, e.idempotencyKey, new KeyHistory(e.inheritedIdempotencyKeyWindow()), e.ignoredCountWhenThrown(), state);
+        KeyHistory history = state.keyHistoryOf(e);
+        history.inherit(e.inheritedIdempotencyKeyWindow());
+        return new UnirestWrapper(secretKey, workspaceKey, e.idempotencyKey, history, e.ignoredCountWhenThrown(), state);
     }
 
     public String stringResponse(HttpRequest request) {
@@ -426,14 +430,22 @@ public class UnirestWrapper {
 
         @Override
         public SeatsioException error(RawResponse response, byte[] responseBody) {
-            return SeatsioException.from(request, response, responseBody, routeHonorsKeys(), mayHaveRunWithThisKey(), window(), windowBinds(), ignoredCountAtStart);
+            return sharingTheKeyHistory(SeatsioException.from(request, response, responseBody, routeHonorsKeys(), mayHaveRunWithThisKey(), window(), windowBinds(), ignoredCountAtStart));
         }
 
         @Override
         public SeatsioException connectionFailure(UnirestException e) {
             boolean operationMayHaveRun = mayHaveRunWithThisKey();
             boolean safeToRetryWithSameKey = !operationMayHaveRun || routeHonorsKeys();
-            return SeatsioException.fromConnectionFailure(e, request, operationMayHaveRun, safeToRetryWithSameKey, window(), windowBinds(), ignoredCountAtStart);
+            return sharingTheKeyHistory(SeatsioException.fromConnectionFailure(e, request, operationMayHaveRun, safeToRetryWithSameKey, window(), windowBinds(), ignoredCountAtStart));
+        }
+
+        /** Clients made from the exception with {@code withIdempotencyKey(e)} share the key history of this write. */
+        private SeatsioException sharingTheKeyHistory(SeatsioException e) {
+            if (keyHistory != null) {
+                state.shareKeyHistory(e, keyHistory);
+            }
+            return e;
         }
     }
 
@@ -448,6 +460,11 @@ public class UnirestWrapper {
             }
         };
         private long ignoredCount;
+        /**
+         * The key history of each exception that clients were made from, so that every client made from one exception
+         * keeps to the deadline set by the first of them whose write may have run. Exceptions compare by identity.
+         */
+        private final Map<SeatsioException, KeyHistory> keyHistories = new WeakHashMap<>();
 
         SharedState(RetryClock clock) {
             this.clock = clock;
@@ -464,6 +481,14 @@ public class UnirestWrapper {
             } else if (ignoredCountAtStart == ignoredCount) {
                 routesHonoringKeys.put(route, true);
             }
+        }
+
+        synchronized KeyHistory keyHistoryOf(SeatsioException e) {
+            return keyHistories.computeIfAbsent(e, ignored -> new KeyHistory(null));
+        }
+
+        synchronized void shareKeyHistory(SeatsioException e, KeyHistory keyHistory) {
+            keyHistories.put(e, keyHistory);
         }
 
         synchronized long ignoredCount() {

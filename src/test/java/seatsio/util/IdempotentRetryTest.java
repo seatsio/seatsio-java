@@ -34,6 +34,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -838,6 +839,41 @@ public class IdempotentRetryTest {
     }
 
     @Test
+    public void clientsMadeFromTheSameRateLimitedExceptionShareTheDeadlineOfTheKey() {
+        UnirestWrapper wrapper = wrapper().maxRetries(0);
+        replyWith(error(429, "RATE_LIMIT_EXCEEDED"), lostResponse());
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper.stringResponse(request("POST")));
+        assertThrows(SeatsioException.class, () -> wrapper.withIdempotencyKey(e).stringResponse(request("POST")));
+        clock.now += UnirestWrapper.RETRY_WINDOW_MILLIS + 1;
+
+        SeatsioException refused = assertThrows(SeatsioException.class, () -> wrapper.withIdempotencyKey(e).stringResponse(request("POST")));
+
+        assertThat(server.getRequestCount()).isEqualTo(2);
+        assertThat(refused.outcomeIsUnknown()).isTrue();
+        assertThat(refused.isSafeToRetryWithSameKey()).isFalse();
+    }
+
+    @Test
+    public void clientsMadeFromTheSameNeverSentExceptionShareTheDeadlineOfTheKey() throws IOException {
+        int port;
+        try (ServerSocket socket = new ServerSocket(0)) {
+            port = socket.getLocalPort();
+        }
+        String url = "http://localhost:" + port + "/";
+        UnirestWrapper wrapper = wrapper().maxRetries(0);
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper.stringResponse(Unirest.post(url).body("{}")));
+        replyWith(lostResponse());
+        assertThrows(SeatsioException.class, () -> wrapper.withIdempotencyKey(e).stringResponse(request("POST")));
+        clock.now += UnirestWrapper.RETRY_WINDOW_MILLIS + 1;
+
+        SeatsioException refused = assertThrows(SeatsioException.class, () -> wrapper.withIdempotencyKey(e).stringResponse(request("POST")));
+
+        assertThat(server.getRequestCount()).isEqualTo(1);
+        assertThat(refused.outcomeIsUnknown()).isTrue();
+        assertThat(refused.isSafeToRetryWithSameKey()).isFalse();
+    }
+
+    @Test
     public void aRetryWithTheKeyOfAnExceptionThatIsNotSafeToRetryIsRefused() {
         replyWith(error(400, "SOME_ERROR"));
         UnirestWrapper wrapper = wrapper();
@@ -1315,6 +1351,21 @@ public class IdempotentRetryTest {
         assertThat(server.getRequestCount()).isEqualTo(APACHE_DEFAULT_ATTEMPTS);
         assertThat(e.idempotencyKey).isNull();
         assertThat(e.isSafeToRetryWithSameKey()).isFalse();
+    }
+
+    @Test
+    public void writesAreNotResentByTheHttpClient() throws InterruptedException {
+        MockResponse resetWhileSending = new MockResponse.Builder().onRequestBody(new SocketEffect.CloseSocket()).build();
+        replyWith(APACHE_DEFAULT_ATTEMPTS, resetWhileSending);
+        String largeBody = "x".repeat(16 * 1024 * 1024);
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().maxRetries(0)
+                .stringResponse(UnirestWrapper.post(server.url("/").toString()).body(largeBody)));
+
+        // the server records a request only after the reset, possibly after the client has thrown
+        assertThat(server.takeRequest(5, TimeUnit.SECONDS)).isNotNull();
+        assertThat(server.takeRequest(500, TimeUnit.MILLISECONDS)).isNull();
+        assertThat(e.outcomeIsUnknown()).isTrue();
     }
 
     @Test
