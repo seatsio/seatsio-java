@@ -874,6 +874,41 @@ public class IdempotentRetryTest {
     }
 
     @Test
+    public void aClientMadeFromARateLimitedExceptionDoesNotSendWhenASiblingMayHaveRunOnARouteThatIsNotTrusted() {
+        UnirestWrapper wrapper = wrapper().maxRetries(0);
+        replyWith(error(429, "RATE_LIMIT_EXCEEDED"), lostResponse(), status(200));
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper.stringResponse(request("POST")));
+        SeatsioException lost = assertThrows(SeatsioException.class, () -> wrapper.withIdempotencyKey(e).stringResponse(request("POST")));
+        assertThat(lost.isSafeToRetryWithSameKey()).isFalse();
+
+        SeatsioException refused = assertThrows(SeatsioException.class, () -> wrapper.withIdempotencyKey(e).stringResponse(request("POST")));
+
+        assertThat(server.getRequestCount()).isEqualTo(2);
+        assertThat(refused.outcomeIsUnknown()).isTrue();
+        assertThat(refused.isSafeToRetryWithSameKey()).isFalse();
+        assertThat(refused.idempotencyKey).isEqualTo(e.idempotencyKey);
+    }
+
+    @Test
+    public void aChosenKeyIsNotSentAgainOnceTheServerReportedIgnoredAfterAnEarlierWriteMayHaveRun() {
+        UnirestWrapper wrapper = wrapper();
+        replyWith(keyStatus(200, "executed"), lostResponse(), keyStatus(200, "ignored"), status(200));
+        wrapper.stringResponse(request("POST"));
+        UUID key = UUID.randomUUID();
+        UnirestWrapper keyed = wrapper.withIdempotencyKey(key);
+        wrapper.maxRetries(0);
+        assertThrows(SeatsioException.class, () -> keyed.stringResponse(request("POST")));
+        wrapper.stringResponse(Unirest.post(baseUrl() + "/other").body("{}"));
+
+        SeatsioException refused = assertThrows(SeatsioException.class, () -> keyed.stringResponse(request("POST")));
+
+        assertThat(server.getRequestCount()).isEqualTo(3);
+        assertThat(refused.outcomeIsUnknown()).isTrue();
+        assertThat(refused.isSafeToRetryWithSameKey()).isFalse();
+        assertThat(refused.idempotencyKey).isEqualTo(key);
+    }
+
+    @Test
     public void aRetryWithTheKeyOfAnExceptionThatIsNotSafeToRetryIsRefused() {
         replyWith(error(400, "SOME_ERROR"));
         UnirestWrapper wrapper = wrapper();

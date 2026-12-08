@@ -97,6 +97,14 @@ public class SeatsioException extends RuntimeException {
         return exception;
     }
 
+    public static SeatsioException idempotencyKeyIsNotTrusted(UUID idempotencyKey, long ignoredCountWhenThrown) {
+        SeatsioException exception = new SeatsioException("An earlier request with idempotency key " + idempotencyKey + " may have been executed, and the server has not confirmed that it honors idempotency keys for this request, so sending it again could execute it twice");
+        exception.idempotencyKey = idempotencyKey;
+        exception.outcomeIsUnknown = true;
+        exception.ignoredCountWhenThrown = ignoredCountWhenThrown;
+        return exception;
+    }
+
     public static SeatsioException idempotencyKeyIsNoLongerTrusted(UUID idempotencyKey, long ignoredCountWhenThrown) {
         SeatsioException exception = new SeatsioException("The server has since reported that it ignores idempotency keys, so a retry with key " + idempotencyKey + " could execute the request twice");
         exception.idempotencyKey = idempotencyKey;

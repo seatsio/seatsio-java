@@ -35,7 +35,6 @@ public class UnirestWrapper {
     private final String workspaceKey;
     private final UUID idempotencyKey;
     private final KeyHistory keyHistory;
-    private final Long ignoredCountOfTheException;
     private final SharedState state;
 
     public UnirestWrapper(String secretKey, String workspaceKey) {
@@ -43,15 +42,14 @@ public class UnirestWrapper {
     }
 
     UnirestWrapper(String secretKey, String workspaceKey, RetryClock clock) {
-        this(secretKey, workspaceKey, null, null, null, new SharedState(clock));
+        this(secretKey, workspaceKey, null, null, new SharedState(clock));
     }
 
-    private UnirestWrapper(String secretKey, String workspaceKey, UUID idempotencyKey, KeyHistory keyHistory, Long ignoredCountOfTheException, SharedState state) {
+    private UnirestWrapper(String secretKey, String workspaceKey, UUID idempotencyKey, KeyHistory keyHistory, SharedState state) {
         this.secretKey = secretKey;
         this.workspaceKey = workspaceKey;
         this.idempotencyKey = idempotencyKey;
         this.keyHistory = keyHistory;
-        this.ignoredCountOfTheException = ignoredCountOfTheException;
         this.state = state;
     }
 
@@ -59,7 +57,7 @@ public class UnirestWrapper {
         if (idempotencyKey == null || idempotencyKey.version() != 4 || idempotencyKey.variant() != 2) {
             throw new IllegalArgumentException("Idempotency key " + idempotencyKey + " is not a v4 UUID");
         }
-        return new UnirestWrapper(secretKey, workspaceKey, idempotencyKey, new KeyHistory(null), null, state);
+        return new UnirestWrapper(secretKey, workspaceKey, idempotencyKey, new KeyHistory(null), state);
     }
 
     public UnirestWrapper withIdempotencyKey(SeatsioException e) {
@@ -67,8 +65,9 @@ public class UnirestWrapper {
             throw new IllegalArgumentException("The request that failed with this exception is not safe to retry with the same idempotency key", e);
         }
         KeyHistory history = state.keyHistoryOf(e);
-        history.inherit(e.inheritedIdempotencyKeyWindow());
-        return new UnirestWrapper(secretKey, workspaceKey, e.idempotencyKey, history, e.ignoredCountWhenThrown(), state);
+        IdempotencyKeyWindow window = e.inheritedIdempotencyKeyWindow();
+        history.inherit(window, window == null ? null : e.ignoredCountWhenThrown());
+        return new UnirestWrapper(secretKey, workspaceKey, e.idempotencyKey, history, state);
     }
 
     public String stringResponse(HttpRequest request) {
@@ -325,17 +324,33 @@ public class UnirestWrapper {
             this.route = request.getHttpMethod() + " " + request.toSummary().getRawPath();
             this.ignoredCountAtStart = state.ignoredCount();
             this.ownWindow = new IdempotencyKeyWindow(state.clock, state.clock.millis());
-            this.flight = keyHistory == null ? null : keyHistory.begin(ownWindow);
+            this.flight = keyHistory == null ? null : keyHistory.begin(ownWindow, ignoredCountAtStart);
             if (flight != null && flight.earlier != null) {
                 if (!flight.earlier.isOpen()) {
                     keyHistory.finish(flight);
                     throw SeatsioException.idempotencyKeyMayHaveExpired(idempotencyKey);
                 }
                 this.mayHaveRun = true;
-                if (ignoredCountOfTheException != null && state.ignoredCount() > ignoredCountOfTheException) {
-                    keyHistory.finish(flight);
-                    throw SeatsioException.idempotencyKeyIsNoLongerTrusted(idempotencyKey, state.ignoredCount());
-                }
+                refuseIfTheKeyIsNotTrusted();
+            }
+        }
+
+        /**
+         * Sending a key again after an earlier, finished write with it may have executed is only safe if the server
+         * honors keys for this operation now, and has not reported {@code ignored} since that earlier write was sent.
+         */
+        private void refuseIfTheKeyIsNotTrusted() {
+            Long ignoredCountBeforeEarlierWrites = keyHistory.ignoredCountBeforeEarlierExecution();
+            if (ignoredCountBeforeEarlierWrites == null) {
+                return;
+            }
+            if (ignoredCountAtStart > ignoredCountBeforeEarlierWrites) {
+                keyHistory.finish(flight);
+                throw SeatsioException.idempotencyKeyIsNoLongerTrusted(idempotencyKey, ignoredCountAtStart);
+            }
+            if (!state.honorsKeys(route)) {
+                keyHistory.finish(flight);
+                throw SeatsioException.idempotencyKeyIsNotTrusted(idempotencyKey, ignoredCountAtStart);
             }
         }
 
@@ -358,6 +373,20 @@ public class UnirestWrapper {
             }
         }
 
+        private void reachedTheServer(RawResponse response) {
+            if (response.getStatus() == 429) {
+                reachedTheServer();
+            } else {
+                mayHaveExecuted();
+            }
+        }
+
+        private void mayHaveExecuted() {
+            if (flight != null) {
+                keyHistory.mayHaveExecuted(flight);
+            }
+        }
+
         @Override
         public void finished() {
             if (flight != null) {
@@ -367,7 +396,7 @@ public class UnirestWrapper {
 
         @Override
         public void answered(RawResponse response, byte[] responseBody) {
-            reachedTheServer();
+            reachedTheServer(response);
             if (ErrorResponse.isIdempotencyKeyInUse(response, responseBody)) {
                 keyInUse = true;
                 mayHaveRun = true;
@@ -379,7 +408,7 @@ public class UnirestWrapper {
 
         @Override
         public void answeredWithoutBody(RawResponse response) {
-            reachedTheServer();
+            reachedTheServer(response);
             state.remember(route, IdempotencyKeyStatus.of(response), ignoredCountAtStart);
         }
 
@@ -398,7 +427,7 @@ public class UnirestWrapper {
                 return true;
             }
             mayHaveRun = true;
-            reachedTheServer();
+            mayHaveExecuted();
             return routeHonorsKeys();
         }
 
