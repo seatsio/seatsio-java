@@ -18,6 +18,8 @@ public abstract class EventParams<T extends EventParams<?>> {
     public TableBookingConfig tableBookingConfig;
     public Map<String, CategoryKey> objectCategories;
     public List<Category> categories;
+    public List<PriceModifier> priceModifiers;
+    public Map<String, String> objectPriceModifiers;
 
     public List<JsonObject> getCategoriesAsJson() {
         if (categories == null) {
@@ -43,6 +45,16 @@ public abstract class EventParams<T extends EventParams<?>> {
 
     public T withCategories(List<Category> categories) {
         this.categories = categories;
+        return (T) this;
+    }
+
+    public T withPriceModifiers(List<PriceModifier> priceModifiers) {
+        this.priceModifiers = priceModifiers;
+        return (T) this;
+    }
+
+    public T withObjectPriceModifiers(Map<String, String> objectPriceModifiers) {
+        this.objectPriceModifiers = objectPriceModifiers == null ? Map.of() : objectPriceModifiers;
         return (T) this;
     }
 

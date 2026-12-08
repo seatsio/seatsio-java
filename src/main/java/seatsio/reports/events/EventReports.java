@@ -100,6 +100,22 @@ public class EventReports extends Reports {
         return fetchReportFiltered("byCategoryLabel", eventKey, categoryLabel, toQueryParams());
     }
 
+    public Map<String, List<EventObjectInfo>> byPriceModifier(String eventKey) {
+        return fetchReport("byPriceModifier", eventKey, toQueryParams());
+    }
+
+    public List<EventObjectInfo> byPriceModifier(String eventKey, String priceModifierKey) {
+        return fetchReportFiltered("byPriceModifier", eventKey, priceModifierKey, toQueryParams());
+    }
+
+    public Map<String, EventReportSummaryItem> summaryByPriceModifier(String eventKey) {
+        return fetchSummaryReport("byPriceModifier", eventKey, toQueryParams());
+    }
+
+    public Map<String, EventReportDeepSummaryItem> deepSummaryByPriceModifier(String eventKey) {
+        return fetchDeepSummaryReport("byPriceModifier", eventKey);
+    }
+
     public Map<String, List<EventObjectInfo>> byCategoryKey(String eventKey) {
         return fetchReport("byCategoryKey", eventKey, toQueryParams());
     }

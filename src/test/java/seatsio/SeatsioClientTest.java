@@ -50,16 +50,18 @@ public class SeatsioClientTest {
         client = seatsioClient(user.secretKey);
     }
 
-    private TestCompany createTestCompany() throws UnirestException {
-        return createTestCompany("{}");
+    protected String secretKeyOfCompanyWithPriceModifiersEnabled() {
+        return createTestCompany("{\"priceModifiersEnabled\": true}").admin.secretKey;
     }
 
-    private TestCompany createTestCompany(String params) throws UnirestException {
-        HttpResponse<String> response = post(apiUrl() + "/system/private/create-test-company")
-                .basicAuth(apiSecret(), "")
-                .header("Content-Type", "application/json")
-                .body(params)
-                .asString();
+    private TestCompany createTestCompany() throws UnirestException {
+        return createTestCompany(null);
+    }
+
+    private TestCompany createTestCompany(String settings) throws UnirestException {
+        var request = post(apiUrl() + "/system/private/create-test-company")
+                .basicAuth(apiSecret(), "");
+        HttpResponse<String> response = settings == null ? request.asString() : request.header("Content-Type", "application/json").body(settings).asString();
         if(response.getStatus() >= 400) {
             throw new SeatsioException("Creating test company failed wide code " + response.getStatus());
         }
@@ -91,9 +93,13 @@ public class SeatsioClientTest {
     }
 
     protected String createTestChart(String fileName) {
+        return createTestChart(fileName, user.secretKey);
+    }
+
+    protected String createTestChart(String fileName, String secretKey) {
         String testChartJson = testChartJson(fileName);
         String chartKey = randomUUID().toString();
-        UnirestWrapper unirest = new UnirestWrapper(user.secretKey, null);
+        UnirestWrapper unirest = new UnirestWrapper(secretKey, null);
         unirest.stringResponse(post(apiUrl() + "/system/public/charts/" + chartKey)
                 .body(testChartJson));
         return chartKey;

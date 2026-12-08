@@ -237,4 +237,16 @@ public class ChangeBestAvailableObjectStatusTest extends SeatsioClientTest {
             assertThat(e).isNotInstanceOf(BestAvailableObjectsNotFoundException.class);
         }
     }
+
+    @Test
+    public void priceModifiers() {
+        String chartKey = createTestChart();
+        Event event = client.events.create(chartKey, new CreateEventParams()
+                .withPriceModifiers(List.of(new PriceModifier("aisle", "Aisle", "#00AAFF")))
+                .withObjectPriceModifiers(Map.of("C-4", "aisle", "C-5", "aisle", "C-6", "aisle")));
+
+        BestAvailableResult bestAvailableResult = client.events.changeObjectStatus(event.key(), new BestAvailableParams.Builder().withNumber(3).withPriceModifiers(asList("aisle")).build(), "foo");
+
+        assertThat(bestAvailableResult.objects()).containsOnly("C-4", "C-5", "C-6");
+    }
 }

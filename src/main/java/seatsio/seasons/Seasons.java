@@ -1,9 +1,11 @@
 package seatsio.seasons;
 
+import com.google.gson.JsonPrimitive;
 import seatsio.SeatsioClient;
 import seatsio.charts.CategoryKey;
 import seatsio.events.Event;
 import seatsio.events.EventCreationResult;
+import seatsio.events.PriceModifier;
 import seatsio.json.JsonObjectBuilder;
 import seatsio.util.UnirestWrapper;
 
@@ -40,6 +42,8 @@ public class Seasons {
                 .withPropertyIfNotNull("channels", seasonParams.getChannelsAsJson())
                 .withPropertyIfNotNull("objectCategories", seasonParams.objectCategories(), CategoryKey::toJson)
                 .withPropertyIfNotNull("categories", seasonParams.categoriesAsJson())
+                .withPropertyIfNotNull("priceModifiers", seasonParams.priceModifiers(), PriceModifier::toJson)
+                .withPropertyIfNotNull("objectPriceModifiers", seasonParams.objectPriceModifiers(), JsonPrimitive::new)
                 .withPropertyIfNotNull("forSaleConfig", seasonParams.getForSaleConfigAsJson())
                 .withPropertyIfNotNull("forSalePropagated", seasonParams.forSalePropagated());
         String response = unirest.stringResponse(UnirestWrapper.post(baseUrl + "/seasons")
@@ -104,7 +108,9 @@ public class Seasons {
                 .withPropertyIfNotNull("name", params.name())
                 .withPropertyIfNotNull("forSalePropagated", params.forSalePropagated())
                 .withPropertyIfNotNull("objectCategories", params.objectCategories(), CategoryKey::toJson)
-                .withPropertyIfNotNull("categories", params.categoriesAsJson());
+                .withPropertyIfNotNull("categories", params.categoriesAsJson())
+                .withPropertyIfNotNull("priceModifiers", params.priceModifiers(), PriceModifier::toJson)
+                .withPropertyIfNotNull("objectPriceModifiers", params.objectPriceModifiers(), JsonPrimitive::new);
         unirest.stringResponse(post(baseUrl + "/events/{key}")
                 .routeParam("key", eventKey)
                 .body(request.build().toString()));
