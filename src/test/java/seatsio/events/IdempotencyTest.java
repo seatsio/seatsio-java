@@ -51,12 +51,25 @@ public class IdempotencyTest extends SeatsioClientTest {
     @Test
     public void keyIsIgnoredWhenIdempotencyIsNotEnabledForTheCompany() {
         String chartKey = createTestChart();
-        SeatsioClient clientWithKey = client.withIdempotencyKey(UUID.randomUUID());
+        UUID key = UUID.randomUUID();
 
-        Event first = clientWithKey.events.create(chartKey);
-        Event second = clientWithKey.events.create(chartKey);
+        Event first = client.withIdempotencyKey(key).events.create(chartKey);
+        Event second = client.withIdempotencyKey(key).events.create(chartKey);
 
         assertThat(second.id()).isNotEqualTo(first.id());
+    }
+
+    @Test
+    public void aClientWithASuppliedKeyDoesNotSendItAgainWhenTheServerIgnoresKeys() {
+        String chartKey = createTestChart();
+        SeatsioClient clientWithKey = client.withIdempotencyKey(UUID.randomUUID());
+        clientWithKey.events.create(chartKey);
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> clientWithKey.events.create(chartKey));
+
+        assertThat(e.outcomeIsUnknown()).isTrue();
+        assertThat(e.isSafeToRetryWithSameKey()).isFalse();
+        assertThat(client.events.listAll()).hasSize(1);
     }
 
     @Test

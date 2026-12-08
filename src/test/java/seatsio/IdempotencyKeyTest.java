@@ -79,12 +79,12 @@ public class IdempotencyKeyTest {
     }
 
     @Test
-    public void aClientCanRetryWithTheSameIdempotencyKey() {
+    public void everyClientMadeWithASuppliedKeySendsIt() {
         UUID key = UUID.randomUUID();
-        UnirestWrapper wrapper = new UnirestWrapper("secretKey", null).withIdempotencyKey(key);
+        UnirestWrapper wrapper = new UnirestWrapper("secretKey", null);
 
-        assertThat(sentIdempotencyKey(wrapper.stringResponse(post(httpbinUrl("/anything")).body("{}")))).isEqualTo(key.toString());
-        assertThat(sentIdempotencyKey(wrapper.stringResponse(post(httpbinUrl("/anything")).body("{}")))).isEqualTo(key.toString());
+        assertThat(sentIdempotencyKey(wrapper.withIdempotencyKey(key).stringResponse(post(httpbinUrl("/anything")).body("{}")))).isEqualTo(key.toString());
+        assertThat(sentIdempotencyKey(wrapper.withIdempotencyKey(key).stringResponse(post(httpbinUrl("/anything")).body("{}")))).isEqualTo(key.toString());
     }
 
     @ParameterizedTest
