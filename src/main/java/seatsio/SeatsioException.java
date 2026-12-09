@@ -5,8 +5,10 @@ import kong.unirest.RawResponse;
 import seatsio.events.BestAvailableObjectsNotFoundException;
 import seatsio.exceptions.RateLimitExceededException;
 import seatsio.util.ErrorResponse;
+import seatsio.util.UnirestWrapper;
 
 import java.util.List;
+import java.util.UUID;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.stream.Collectors.joining;
@@ -15,6 +17,10 @@ public class SeatsioException extends RuntimeException {
 
     public List<ApiError> errors;
     public String requestId;
+    /**
+     * The {@code Idempotency-Key} sent with a {@code POST} or {@code DELETE}, or {@code null} for other requests.
+     */
+    public UUID idempotencyKey;
 
     public SeatsioException(String message) {
         super(message);
@@ -22,6 +28,7 @@ public class SeatsioException extends RuntimeException {
 
     public SeatsioException(Throwable t, HttpRequest request) {
         super("Error while executing " + request.getHttpMethod() + " " + request.getUrl(), t);
+        this.idempotencyKey = idempotencyKey(request);
     }
 
     protected SeatsioException(List<ApiError> errors, String requestId) {
@@ -37,6 +44,17 @@ public class SeatsioException extends RuntimeException {
     }
 
     public static SeatsioException from(HttpRequest request, RawResponse response, byte[] responseBody) {
+        SeatsioException exception = create(request, response, responseBody);
+        exception.idempotencyKey = idempotencyKey(request);
+        return exception;
+    }
+
+    private static UUID idempotencyKey(HttpRequest request) {
+        String key = request.getHeaders().getFirst(UnirestWrapper.IDEMPOTENCY_KEY_HEADER);
+        return key.isEmpty() ? null : UUID.fromString(key);
+    }
+
+    private static SeatsioException create(HttpRequest request, RawResponse response, byte[] responseBody) {
         boolean rateLimited = response.getStatus() == 429;
         ErrorResponse errorResponse = ErrorResponse.parseIfAny(response, responseBody);
         if (errorResponse == null) {
