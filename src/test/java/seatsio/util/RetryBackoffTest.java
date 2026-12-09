@@ -64,13 +64,23 @@ public class RetryBackoffTest {
     }
 
     @Test
-    public void aRetryAfterHeaderIsCappedAtThirtySeconds() {
-        server.enqueue(rateLimited().newBuilder().setHeader("Retry-After", "3600").build());
+    public void aRetryAfterHeaderOfThirtySecondsIsWaitedFor() {
+        server.enqueue(rateLimited().newBuilder().setHeader("Retry-After", "30").build());
         server.enqueue(json(200, "{}"));
 
         wrapper().stringResponse(UnirestWrapper.post(url()));
 
         assertThat(clock.sleeps).containsExactly(30_000L);
+    }
+
+    @Test
+    public void aRetryAfterHeaderOfMoreThanThirtySecondsFailsRightAway() {
+        server.enqueue(rateLimited().newBuilder().setHeader("Retry-After", "86400").build());
+
+        assertThrows(RateLimitExceededException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url())));
+
+        assertThat(server.getRequestCount()).isEqualTo(1);
+        assertThat(clock.sleeps).isEmpty();
     }
 
     @Test

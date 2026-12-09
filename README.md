@@ -271,7 +271,7 @@ You can also supply your own key with `withIdempotencyKey(UUID)`. It must be a v
 
 This library supports [exponential backoff](https://en.wikipedia.org/wiki/Exponential_backoff).
 
-When you send too many concurrent requests, the server returns an error `429 - Too Many Requests`. The client reacts to this by waiting for a while, and then retrying the request. The wait grows exponentially and is randomized (jitter) so that concurrent clients don't retry in lockstep. When the response has a `Retry-After` header in seconds, the client waits at least that long (at most 30 seconds).
+When you send too many concurrent requests, the server returns an error `429 - Too Many Requests`. The client reacts to this by waiting for a while, and then retrying the request. The wait grows exponentially and is randomized (jitter) so that concurrent clients don't retry in lockstep. When the response has a `Retry-After` header in seconds, the client waits at least that long. If `Retry-After` is more than 30 seconds (for example, when a daily limit was reached), the client doesn't wait and throws a `RateLimitExceededException` right away.
 If the request still fails with an error `429`, it waits a little longer, and try again. By default this happens 5 times, before giving up (after 6 to 12 seconds of waiting, unless `Retry-After` asks for longer).
 
 The client stops retrying when its thread is interrupted, and keeps the interrupt flag set.

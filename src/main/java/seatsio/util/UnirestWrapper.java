@@ -85,7 +85,7 @@ public class UnirestWrapper {
     }
 
     private boolean waitBeforeRetry(int retryCount, long retryAfterMillis) {
-        if (retryCount >= maxRetries) {
+        if (retryCount >= maxRetries || retryAfterMillis > MAX_RETRY_AFTER_MILLIS) {
             return false;
         }
         long backoff = (long) Math.pow(2, retryCount + 2) * 100;
@@ -102,9 +102,11 @@ public class UnirestWrapper {
     private static long retryAfterMillis(RawResponse response) {
         String value = response.getHeaders().getFirst("Retry-After");
         try {
-            return Math.min(Long.parseLong(value.trim()) * 1000, MAX_RETRY_AFTER_MILLIS);
+            return Math.multiplyExact(Long.parseLong(value.trim()), 1000);
         } catch (NumberFormatException e) {
             return 0;
+        } catch (ArithmeticException e) {
+            return Long.MAX_VALUE;
         }
     }
 
