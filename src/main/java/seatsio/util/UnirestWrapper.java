@@ -3,6 +3,8 @@ package seatsio.util;
 import kong.unirest.*;
 import seatsio.SeatsioException;
 
+import java.time.Duration;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -13,42 +15,73 @@ public class UnirestWrapper {
             .socketTimeout(10000)
             .concurrency(200, 200));
 
+    private static final long MAX_RETRY_AFTER_MILLIS = Duration.ofSeconds(30).toMillis();
+
     private int maxRetries = 5;
     private final String secretKey;
     private final String workspaceKey;
+    private final RetryClock clock;
 
     public UnirestWrapper(String secretKey, String workspaceKey) {
+        this(secretKey, workspaceKey, RetryClock.SYSTEM);
+    }
+
+    UnirestWrapper(String secretKey, String workspaceKey, RetryClock clock) {
         this.secretKey = secretKey;
         this.workspaceKey = workspaceKey;
+        this.clock = clock;
     }
 
     public String stringResponse(HttpRequest request) {
-        byte[] response = execute(request, 0);
+        byte[] response = binaryResponse(request);
         return new String(response, UTF_8);
     }
 
     public byte[] binaryResponse(HttpRequest request) {
-        return execute(request, 0);
+        request.header("X-Client-Lib", "Java");
+        authenticate(request, secretKey, workspaceKey);
+        return execute(request);
     }
 
-    private byte[] execute(HttpRequest request, int retryCount) {
-        try {
+    private byte[] execute(HttpRequest request) {
+        for (int retryCount = 0; ; retryCount++) {
             AtomicReference<RawResponse> response = new AtomicReference<>();
             AtomicReference<byte[]> responseBody = new AtomicReference<>();
-            request.header("X-Client-Lib", "Java");
-            authenticate(request, secretKey, workspaceKey).thenConsume(r -> {
-                response.set((RawResponse) r);
-                responseBody.set(response.get().getContentAsBytes());
-            });
-            if (retryCount >= maxRetries || response.get().getStatus() != 429) {
-                return processResponse(request, response.get(), responseBody.get());
-            } else {
-                long waitTime = (long) Math.pow(2, retryCount + 2) * 100;
-                sleep(waitTime);
-                return execute(request, ++retryCount);
+            try {
+                request.thenConsume(r -> {
+                    response.set((RawResponse) r);
+                    responseBody.set(response.get().getContentAsBytes());
+                });
+            } catch (UnirestException e) {
+                throw new SeatsioException(e, request);
             }
-        } catch (UnirestException e) {
-            throw new SeatsioException(e, request);
+            if (response.get().getStatus() != 429 || !waitBeforeRetry(retryCount, retryAfterMillis(response.get()))) {
+                return processResponse(request, response.get(), responseBody.get());
+            }
+        }
+    }
+
+    private boolean waitBeforeRetry(int retryCount, long retryAfterMillis) {
+        if (retryCount >= maxRetries) {
+            return false;
+        }
+        long backoff = (long) Math.pow(2, retryCount + 2) * 100;
+        long delay = Math.max(backoff / 2 + ThreadLocalRandom.current().nextLong(backoff / 2 + 1), retryAfterMillis);
+        try {
+            clock.sleep(delay);
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    private static long retryAfterMillis(RawResponse response) {
+        String value = response.getHeaders().getFirst("Retry-After");
+        try {
+            return Math.min(Long.parseLong(value.trim()) * 1000, MAX_RETRY_AFTER_MILLIS);
+        } catch (NumberFormatException e) {
+            return 0;
         }
     }
 

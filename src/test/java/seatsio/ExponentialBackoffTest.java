@@ -20,7 +20,8 @@ public class ExponentialBackoffTest {
         } catch (SeatsioException e) {
             // TODO: check for RateLimitExceededException when httpbin supports status 429 with a JSON response body
             long waitTime = Instant.now().toEpochMilli() - start.toEpochMilli();
-            assertThat(waitTime).isGreaterThan(10000);
+            // 5 retries; each waits between half and all of 400, 800, 1600, 3200 and 6400 ms (jitter), so 6200 to 12400 ms in total
+            assertThat(waitTime).isGreaterThanOrEqualTo(6200);
             assertThat(waitTime).isLessThan(20000);
         }
     }
