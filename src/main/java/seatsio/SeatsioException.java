@@ -4,12 +4,12 @@ import kong.unirest.HttpRequest;
 import kong.unirest.RawResponse;
 import seatsio.events.BestAvailableObjectsNotFoundException;
 import seatsio.exceptions.RateLimitExceededException;
+import seatsio.util.ErrorResponse;
 
 import java.util.List;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.stream.Collectors.joining;
-import static seatsio.json.SeatsioGson.gson;
 
 public class SeatsioException extends RuntimeException {
 
@@ -30,43 +30,43 @@ public class SeatsioException extends RuntimeException {
         this.requestId = requestId;
     }
 
-    private SeatsioException(HttpRequest request, RawResponse response) {
-        super(exceptionMessage(request, response));
+    protected SeatsioException(String message, List<ApiError> errors, String requestId) {
+        super(message);
+        this.errors = errors;
+        this.requestId = requestId;
     }
 
     public static SeatsioException from(HttpRequest request, RawResponse response, byte[] responseBody) {
-        if (response.getHeaders().getFirst("Content-Type").contains("application/json")) {
-            SeatsioExceptionTO parsedException = fromJson(responseBody);
-            if (response.getStatus() == 429) {
-                return new RateLimitExceededException(parsedException.errors, parsedException.requestId);
-            } else if (isBestAvailableObjectsNotFound(parsedException)) {
-                return new BestAvailableObjectsNotFoundException(parsedException.errors, parsedException.requestId);
-            }
-            return new SeatsioException(parsedException.errors, parsedException.requestId);
+        boolean rateLimited = response.getStatus() == 429;
+        ErrorResponse errorResponse = ErrorResponse.parseIfAny(response, responseBody);
+        if (errorResponse == null) {
+            String message = exceptionMessage(request, response, responseBody);
+            return rateLimited ? new RateLimitExceededException(message) : new SeatsioException(message);
         }
-        return new SeatsioException(request, response);
+        if (!errorResponse.hasErrorCode()) {
+            String message = exceptionMessage(request, response, responseBody);
+            return rateLimited
+                    ? new RateLimitExceededException(message, errorResponse.errors, errorResponse.requestId)
+                    : new SeatsioException(message, errorResponse.errors, errorResponse.requestId);
+        }
+        if (rateLimited) {
+            return new RateLimitExceededException(errorResponse.errors, errorResponse.requestId);
+        }
+        if (isBestAvailableObjectsNotFound(errorResponse)) {
+            return new BestAvailableObjectsNotFoundException(errorResponse.errors, errorResponse.requestId);
+        }
+        return new SeatsioException(errorResponse.errors, errorResponse.requestId);
     }
 
-    private static boolean isBestAvailableObjectsNotFound(SeatsioExceptionTO parsedException) {
-        return parsedException.errors.stream().anyMatch(e -> "BEST_AVAILABLE_OBJECTS_NOT_FOUND".equals(e.getCode()));
+    private static boolean isBestAvailableObjectsNotFound(ErrorResponse errorResponse) {
+        return errorResponse.errors.stream().anyMatch(e -> "BEST_AVAILABLE_OBJECTS_NOT_FOUND".equals(e.getCode()));
     }
 
     private static String exceptionMessage(List<ApiError> errors) {
         return errors.stream().map(ApiError::getMessage).collect(joining(", "));
     }
 
-    private static String exceptionMessage(HttpRequest request, RawResponse response) {
-        return request.getHttpMethod() + " " + request.getUrl() + " resulted in a " + response.getStatus() + " " + response.getStatusText() + " response. Body: " + response.getContentAsString();
-    }
-
-    private static SeatsioExceptionTO fromJson(byte[] responseBody) {
-        return gson().fromJson(new String(responseBody, UTF_8), SeatsioExceptionTO.class);
-    }
-
-    private static class SeatsioExceptionTO {
-
-        public List<ApiError> errors;
-        public String requestId;
-
+    private static String exceptionMessage(HttpRequest request, RawResponse response, byte[] responseBody) {
+        return request.getHttpMethod() + " " + request.getUrl() + " resulted in a " + response.getStatus() + " " + response.getStatusText() + " response. Body: " + new String(responseBody, UTF_8);
     }
 }
