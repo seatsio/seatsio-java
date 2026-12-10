@@ -4,7 +4,6 @@ import kong.unirest.HttpRequest;
 import kong.unirest.RawResponse;
 import seatsio.events.BestAvailableObjectsNotFoundException;
 import seatsio.exceptions.RateLimitExceededException;
-import seatsio.util.ConnectionFailures;
 import seatsio.util.ErrorResponse;
 import seatsio.util.UnirestWrapper;
 
@@ -19,7 +18,8 @@ public class SeatsioException extends RuntimeException {
     public List<ApiError> errors;
     public String requestId;
     /**
-     * The {@code Idempotency-Key} sent with a {@code POST} or {@code DELETE}, or {@code null} for other requests.
+     * The {@code Idempotency-Key} sent with a write (any request other than {@code GET}, {@code HEAD}, {@code OPTIONS}
+     * or {@code TRACE}), or {@code null} for other requests.
      */
     public UUID idempotencyKey;
     private boolean outcomeIsUnknown;
@@ -29,9 +29,16 @@ public class SeatsioException extends RuntimeException {
     }
 
     public SeatsioException(Throwable t, HttpRequest request) {
+        this(t, request, false);
+    }
+
+    /**
+     * @param outcomeIsUnknown whether a write may or may not have run; ignored for requests without an idempotency key
+     */
+    public SeatsioException(Throwable t, HttpRequest request, boolean outcomeIsUnknown) {
         super("Error while executing " + request.getHttpMethod() + " " + request.getUrl(), t);
         this.idempotencyKey = idempotencyKey(request);
-        this.outcomeIsUnknown = idempotencyKey != null && !ConnectionFailures.neverSent(t);
+        this.outcomeIsUnknown = idempotencyKey != null && outcomeIsUnknown;
     }
 
     protected SeatsioException(List<ApiError> errors, String requestId) {
@@ -47,16 +54,24 @@ public class SeatsioException extends RuntimeException {
     }
 
     public static SeatsioException from(HttpRequest request, RawResponse response, byte[] responseBody) {
+        return from(request, response, responseBody, false);
+    }
+
+    /**
+     * @param outcomeIsUnknown whether a write may or may not have run; ignored for requests without an idempotency key
+     */
+    public static SeatsioException from(HttpRequest request, RawResponse response, byte[] responseBody, boolean outcomeIsUnknown) {
         SeatsioException exception = create(request, response, responseBody);
         exception.idempotencyKey = idempotencyKey(request);
-        exception.outcomeIsUnknown = exception.idempotencyKey != null
-                && (response.getStatus() >= 500 || response.getStatus() < 400 || ErrorResponse.isIdempotencyKeyInUse(response, responseBody));
+        exception.outcomeIsUnknown = exception.idempotencyKey != null && outcomeIsUnknown;
         return exception;
     }
 
     /**
-     * {@code true} when this is a {@code POST} or {@code DELETE} that may or may not have been executed. Retrying it
-     * by hand with {@code client.withIdempotencyKey(e.idempotencyKey)} is safe.
+     * {@code true} when this is a write (any request other than {@code GET}, {@code HEAD}, {@code OPTIONS} or
+     * {@code TRACE}) that may or may not have been executed: an attempt's response was lost, or was a {@code 5xx}, a
+     * redirect or {@code IDEMPOTENCY_KEY_IN_USE}, and no later attempt got a definite answer. Retrying it by hand with
+     * {@code client.withIdempotencyKey(e.idempotencyKey)} is safe.
      */
     public boolean outcomeIsUnknown() {
         return outcomeIsUnknown;

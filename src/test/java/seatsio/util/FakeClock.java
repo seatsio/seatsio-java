@@ -6,6 +6,7 @@ import java.util.List;
 class FakeClock implements RetryClock {
     final List<Long> sleeps = new ArrayList<>();
     long now;
+    Runnable onSleep = () -> {};
 
     @Override
     public long millis() {
@@ -18,6 +19,7 @@ class FakeClock implements RetryClock {
             throw new InterruptedException();
         }
         sleeps.add(millis);
+        onSleep.run();
         now += millis;
     }
 }

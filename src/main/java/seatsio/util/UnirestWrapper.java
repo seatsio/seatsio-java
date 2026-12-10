@@ -53,7 +53,8 @@ public class UnirestWrapper {
     }
 
     /**
-     * A wrapper that sends {@code idempotencyKey} with every write, with the same settings as this one.
+     * A wrapper that sends {@code idempotencyKey} with every write (any request other than {@code GET}, {@code HEAD},
+     * {@code OPTIONS} or {@code TRACE}), with the same settings as this one.
      */
     public UnirestWrapper withIdempotencyKey(UUID idempotencyKey) {
         if (idempotencyKey == null || idempotencyKey.version() != 4 || idempotencyKey.variant() != 2) {
@@ -82,30 +83,48 @@ public class UnirestWrapper {
 
     private byte[] execute(HttpRequest request) {
         long deadline = clock.millis() + RETRY_DEADLINE_MILLIS;
+        // Set by an attempt that may have run, and kept until a later attempt gets a definite answer
+        boolean outcomeIsUnknown = false;
         for (int retryCount = 0; ; retryCount++) {
             AtomicReference<RawResponse> response = new AtomicReference<>();
             AtomicReference<byte[]> responseBody = new AtomicReference<>();
-            UnirestException failure = null;
+            Throwable failure = null;
             try {
                 request.thenConsume(r -> {
                     response.set((RawResponse) r);
                     responseBody.set(response.get().getContentAsBytes());
                 });
             } catch (UnirestException e) {
-                failure = e;
+                failure = e.getCause() instanceof IOException ? e.getCause() : e;
             }
             if (failure == null && responseBody.get() == null) {
                 // Unirest gives no body, rather than an exception, when the connection broke while reading it
-                failure = new UnirestException(new IOException("The response body could not be read in full"));
+                failure = new IOException("The response body could not be read in full");
             }
             if (failure != null) {
+                outcomeIsUnknown = outcomeIsUnknown || !ConnectionFailures.neverSent(failure);
                 if (!ConnectionFailures.isRetryable(failure) || !waitBeforeRetry(retryCount, 0, deadline)) {
-                    throw new SeatsioException(failure, request);
+                    throw new SeatsioException(failure, request, outcomeIsUnknown);
                 }
-            } else if (!isRetryable(response.get(), responseBody.get()) || !waitBeforeRetry(retryCount, retryAfterMillis(response.get()), deadline)) {
-                return processResponse(request, response.get(), responseBody.get());
+            } else {
+                outcomeIsUnknown = outcomeIsUnknownAfter(response.get(), responseBody.get(), outcomeIsUnknown);
+                if (!isRetryable(response.get(), responseBody.get()) || !waitBeforeRetry(retryCount, retryAfterMillis(response.get()), deadline)) {
+                    return processResponse(request, response.get(), responseBody.get(), outcomeIsUnknown);
+                }
             }
         }
+    }
+
+    /**
+     * A 429 says nothing about earlier attempts. Any other answer to a request with the same key is the outcome of the
+     * write: unknown for a 5xx, a redirect or a key in use, known for the rest.
+     */
+    private static boolean outcomeIsUnknownAfter(RawResponse response, byte[] responseBody, boolean outcomeWasUnknown) {
+        int status = response.getStatus();
+        if (status == 429) {
+            return outcomeWasUnknown;
+        }
+        return status >= 500 || status < 400 || ErrorResponse.isIdempotencyKeyInUse(response, responseBody);
     }
 
     private static boolean isRetryable(RawResponse response, byte[] responseBody) {
@@ -141,9 +160,9 @@ public class UnirestWrapper {
         }
     }
 
-    private byte[] processResponse(HttpRequest request, RawResponse response, byte[] responseBody) {
+    private byte[] processResponse(HttpRequest request, RawResponse response, byte[] responseBody, boolean outcomeIsUnknown) {
         if (response.getStatus() >= 400 || (isWrite(request) && response.getStatus() >= 300)) {
-            throw SeatsioException.from(request, response, responseBody);
+            throw SeatsioException.from(request, response, responseBody, outcomeIsUnknown);
         } else {
             return responseBody;
         }

@@ -12,9 +12,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import seatsio.SeatsioException;
+import seatsio.exceptions.RateLimitExceededException;
 
 import java.io.IOException;
+import java.net.ConnectException;
 import java.net.ServerSocket;
+import java.net.SocketTimeoutException;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -207,6 +212,75 @@ public class RetryTest {
     }
 
     @Test
+    public void aWriteWhoseResponseTimesOutIsRetriedWithTheSameKey() throws InterruptedException {
+        server.enqueue(timedOut());
+        server.enqueue(json(200, "{}"));
+
+        wrapper().stringResponse(UnirestWrapper.post(url()).body("{}").socketTimeout(200));
+
+        assertThat(sentKey()).isNotNull().isEqualTo(sentKey());
+    }
+
+    @Test
+    public void aWriteWhoseResponsesKeepTimingOutHasAnUnknownOutcome() {
+        for (int i = 0; i < 2; i++) {
+            server.enqueue(timedOut());
+        }
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().maxRetries(1).stringResponse(UnirestWrapper.post(url()).body("{}").socketTimeout(200)));
+
+        assertThat(server.getRequestCount()).isEqualTo(2);
+        assertThat(e.outcomeIsUnknown()).isTrue();
+        assertThat(e.getCause()).isInstanceOf(SocketTimeoutException.class);
+    }
+
+    @Test
+    public void aServerErrorFollowedByARefusedConnectionKeepsTheOutcomeUnknown() {
+        server.enqueue(serverError());
+        clock.onSleep = server::close;
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().maxRetries(2).stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(clock.sleeps).hasSize(2);
+        assertThat(e.getCause()).isInstanceOf(ConnectException.class);
+        assertThat(e.outcomeIsUnknown()).isTrue();
+    }
+
+    @ParameterizedTest
+    @MethodSource("lostResponses")
+    public void aLostResponseFollowedByRateLimitingKeepsTheOutcomeUnknown(MockResponse lost) {
+        server.enqueue(lost);
+        server.enqueue(json(429, "{}").newBuilder().setHeader("Retry-After", "60").build());
+
+        SeatsioException e = assertThrows(RateLimitExceededException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(server.getRequestCount()).isEqualTo(2);
+        assertThat(e.outcomeIsUnknown()).isTrue();
+    }
+
+    @Test
+    public void aServerErrorFollowedByAClientErrorHasAKnownOutcome() {
+        server.enqueue(serverError());
+        server.enqueue(json(400, "{\"errors\": [{\"code\": \"CHART_NOT_FOUND\", \"message\": \"not found\"}]}"));
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(server.getRequestCount()).isEqualTo(2);
+        assertThat(e.outcomeIsUnknown()).isFalse();
+    }
+
+    @Test
+    public void aWrapperWithAnIdempotencyKeyKeepsMaxRetries() {
+        server.enqueue(serverError());
+        server.enqueue(json(200, "{}"));
+        UnirestWrapper keyed = wrapper().maxRetries(0).withIdempotencyKey(UUID.randomUUID());
+
+        assertThrows(SeatsioException.class, () -> keyed.stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(server.getRequestCount()).isEqualTo(1);
+    }
+
+    @Test
     public void noRetryStartsMoreThanFiveMinutesAfterTheCallStarted() {
         server.setDispatcher(new Dispatcher() {
             @Override
@@ -251,6 +325,10 @@ public class RetryTest {
         try (ServerSocket socket = new ServerSocket(0)) {
             return "http://localhost:" + socket.getLocalPort() + "/";
         }
+    }
+
+    private static MockResponse timedOut() {
+        return json(200, "{}").newBuilder().headersDelay(2, TimeUnit.SECONDS).build();
     }
 
     private static MockResponse keyInUse() {

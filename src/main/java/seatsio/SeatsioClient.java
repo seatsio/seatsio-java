@@ -62,8 +62,8 @@ public class SeatsioClient {
     }
 
     /**
-     * A client that sends {@code idempotencyKey} with every {@code POST} and {@code DELETE}. Use it for one operation
-     * only. Throws an {@link IllegalArgumentException} unless the key is a v4 UUID.
+     * A client that sends {@code idempotencyKey} with every write (any request other than {@code GET}, {@code HEAD},
+     * {@code OPTIONS} or {@code TRACE}). Use it for one operation only. Throws an {@link IllegalArgumentException} unless the key is a v4 UUID.
      */
     public SeatsioClient withIdempotencyKey(UUID idempotencyKey) {
         return new SeatsioClient(baseUrl, unirest.withIdempotencyKey(idempotencyKey));
