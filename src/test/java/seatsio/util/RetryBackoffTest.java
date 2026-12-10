@@ -12,8 +12,6 @@ import org.junit.jupiter.api.Test;
 import seatsio.exceptions.RateLimitExceededException;
 
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -133,24 +131,5 @@ public class RetryBackoffTest {
 
     private static MockResponse rateLimited() {
         return json(429, "{\"errors\": [{\"code\": \"RATE_LIMIT_EXCEEDED\", \"message\": \"RATE_LIMIT_EXCEEDED\"}], \"requestId\": \"aRequestId\"}");
-    }
-
-    private static class FakeClock implements RetryClock {
-        final List<Long> sleeps = new ArrayList<>();
-        long now;
-
-        @Override
-        public long millis() {
-            return now;
-        }
-
-        @Override
-        public void sleep(long millis) throws InterruptedException {
-            if (Thread.interrupted()) {
-                throw new InterruptedException();
-            }
-            sleeps.add(millis);
-            now += millis;
-        }
     }
 }

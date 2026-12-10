@@ -3,6 +3,7 @@ package seatsio.util;
 import kong.unirest.*;
 import seatsio.SeatsioException;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.util.Set;
 import java.util.UUID;
@@ -13,13 +14,22 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 public class UnirestWrapper {
 
-    private static UnirestInstance unirest = new UnirestInstance(new Config()
+    private static final UnirestInstance unirest = new UnirestInstance(new Config()
             .socketTimeout(10000)
             .concurrency(200, 200));
+
+    // Only the retry loop below may resend a write, and a redirect on a write is an error, not something to follow.
+    private static final UnirestInstance writes = new UnirestInstance(new Config()
+            .socketTimeout(10000)
+            .concurrency(200, 200)
+            .automaticRetries(false)
+            .followRedirects(false));
 
     public static final String IDEMPOTENCY_KEY_HEADER = "Idempotency-Key";
     private static final Set<HttpMethod> SAFE_METHODS = Set.of(HttpMethod.GET, HttpMethod.HEAD, HttpMethod.OPTIONS, HttpMethod.TRACE);
     private static final long MAX_RETRY_AFTER_MILLIS = Duration.ofSeconds(30).toMillis();
+    // Well inside the 10 minutes for which the server remembers an idempotency key
+    private static final long RETRY_DEADLINE_MILLIS = Duration.ofMinutes(5).toMillis();
 
     private int maxRetries = 5;
     private final String secretKey;
@@ -58,7 +68,7 @@ public class UnirestWrapper {
     }
 
     public byte[] binaryResponse(HttpRequest request) {
-        if (!SAFE_METHODS.contains(request.getHttpMethod())) {
+        if (isWrite(request)) {
             request.header(IDEMPOTENCY_KEY_HEADER, (idempotencyKey != null ? idempotencyKey : UUID.randomUUID()).toString());
         }
         request.header("X-Client-Lib", "Java");
@@ -66,30 +76,51 @@ public class UnirestWrapper {
         return execute(request);
     }
 
+    private static boolean isWrite(HttpRequest request) {
+        return !SAFE_METHODS.contains(request.getHttpMethod());
+    }
+
     private byte[] execute(HttpRequest request) {
+        long deadline = clock.millis() + RETRY_DEADLINE_MILLIS;
         for (int retryCount = 0; ; retryCount++) {
             AtomicReference<RawResponse> response = new AtomicReference<>();
             AtomicReference<byte[]> responseBody = new AtomicReference<>();
+            UnirestException failure = null;
             try {
                 request.thenConsume(r -> {
                     response.set((RawResponse) r);
                     responseBody.set(response.get().getContentAsBytes());
                 });
             } catch (UnirestException e) {
-                throw new SeatsioException(e, request);
+                failure = e;
             }
-            if (response.get().getStatus() != 429 || !waitBeforeRetry(retryCount, retryAfterMillis(response.get()))) {
+            if (failure == null && responseBody.get() == null) {
+                // Unirest gives no body, rather than an exception, when the connection broke while reading it
+                failure = new UnirestException(new IOException("The response body could not be read in full"));
+            }
+            if (failure != null) {
+                if (!ConnectionFailures.isRetryable(failure) || !waitBeforeRetry(retryCount, 0, deadline)) {
+                    throw new SeatsioException(failure, request);
+                }
+            } else if (!isRetryable(response.get(), responseBody.get()) || !waitBeforeRetry(retryCount, retryAfterMillis(response.get()), deadline)) {
                 return processResponse(request, response.get(), responseBody.get());
             }
         }
     }
 
-    private boolean waitBeforeRetry(int retryCount, long retryAfterMillis) {
+    private static boolean isRetryable(RawResponse response, byte[] responseBody) {
+        return response.getStatus() == 429 || response.getStatus() >= 500 || ErrorResponse.isIdempotencyKeyInUse(response, responseBody);
+    }
+
+    private boolean waitBeforeRetry(int retryCount, long retryAfterMillis, long deadline) {
         if (retryCount >= maxRetries || retryAfterMillis > MAX_RETRY_AFTER_MILLIS) {
             return false;
         }
-        long backoff = (long) Math.pow(2, retryCount + 2) * 100;
+        long backoff = (long) Math.min(Math.pow(2, retryCount + 2) * 100, RETRY_DEADLINE_MILLIS);
         long delay = Math.max(backoff / 2 + ThreadLocalRandom.current().nextLong(backoff / 2 + 1), retryAfterMillis);
+        if (clock.millis() + delay > deadline) {
+            return false;
+        }
         try {
             clock.sleep(delay);
             return true;
@@ -111,7 +142,7 @@ public class UnirestWrapper {
     }
 
     private byte[] processResponse(HttpRequest request, RawResponse response, byte[] responseBody) {
-        if (response.getStatus() >= 400) {
+        if (response.getStatus() >= 400 || (isWrite(request) && response.getStatus() >= 300)) {
             throw SeatsioException.from(request, response, responseBody);
         } else {
             return responseBody;
@@ -123,11 +154,11 @@ public class UnirestWrapper {
     }
 
     public static HttpRequestWithBody post(String url) {
-        return unirest.post(url);
+        return writes.post(url);
     }
 
     public static HttpRequestWithBody delete(String url) {
-        return unirest.delete(url);
+        return writes.delete(url);
     }
 
     private <T extends HttpRequest> T authenticate(T request, String secretKey, String workspaceKey) {
@@ -153,6 +184,7 @@ public class UnirestWrapper {
 
     public static void reinitializeHttpConnectionPool() {
         unirest.shutDown(false);
+        writes.shutDown(false);
     }
 
 }

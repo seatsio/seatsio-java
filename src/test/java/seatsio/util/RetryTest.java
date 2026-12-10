@@ -1,0 +1,275 @@
+package seatsio.util;
+
+import mockwebserver3.Dispatcher;
+import mockwebserver3.MockResponse;
+import mockwebserver3.MockWebServer;
+import mockwebserver3.QueueDispatcher;
+import mockwebserver3.RecordedRequest;
+import mockwebserver3.SocketEffect;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import seatsio.SeatsioException;
+
+import java.io.IOException;
+import java.net.ServerSocket;
+import java.util.stream.Stream;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static seatsio.MockResponses.json;
+
+public class RetryTest {
+
+    private final MockWebServer server = new MockWebServer();
+    private final FakeClock clock = new FakeClock();
+
+    @BeforeEach
+    public void startServer() throws IOException {
+        ((QueueDispatcher) server.getDispatcher()).setFailFast(true);
+        server.start();
+    }
+
+    @AfterEach
+    public void stopServer() {
+        Thread.interrupted();
+        server.close();
+    }
+
+    @Test
+    public void aServerErrorOnAWriteIsRetriedWithTheSameKey() throws InterruptedException {
+        server.enqueue(serverError());
+        server.enqueue(json(200, "{\"ok\": true}"));
+
+        String response = wrapper().stringResponse(UnirestWrapper.post(url()).body("{}"));
+
+        assertThat(response).isEqualTo("{\"ok\": true}");
+        assertThat(sentKey()).isNotNull().isEqualTo(sentKey());
+    }
+
+    @Test
+    public void aWriteThatKeepsGettingServerErrorsHasAnUnknownOutcome() throws InterruptedException {
+        for (int i = 0; i < 3; i++) {
+            server.enqueue(serverError());
+        }
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().maxRetries(2).stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(server.getRequestCount()).isEqualTo(3);
+        assertThat(e.outcomeIsUnknown()).isTrue();
+        assertThat(e.idempotencyKey.toString()).isEqualTo(sentKey());
+    }
+
+    @Test
+    public void aServerErrorOnAReadIsRetried() {
+        server.enqueue(serverError());
+        server.enqueue(json(200, "{}"));
+
+        wrapper().stringResponse(UnirestWrapper.get(url()));
+
+        assertThat(server.getRequestCount()).isEqualTo(2);
+    }
+
+    @Test
+    public void aReadNeverHasAnUnknownOutcome() {
+        server.enqueue(serverError());
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().maxRetries(0).stringResponse(UnirestWrapper.get(url())));
+
+        assertThat(e.outcomeIsUnknown()).isFalse();
+    }
+
+    @Test
+    public void aKeyInUseIsRetriedWithTheSameKey() throws InterruptedException {
+        server.enqueue(keyInUse());
+        server.enqueue(json(200, "{}"));
+
+        wrapper().stringResponse(UnirestWrapper.post(url()).body("{}"));
+
+        assertThat(sentKey()).isNotNull().isEqualTo(sentKey());
+    }
+
+    @Test
+    public void aWriteWhoseKeyStaysInUseHasAnUnknownOutcome() {
+        for (int i = 0; i < 3; i++) {
+            server.enqueue(keyInUse());
+        }
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().maxRetries(2).stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(server.getRequestCount()).isEqualTo(3);
+        assertThat(e.outcomeIsUnknown()).isTrue();
+    }
+
+    @Test
+    public void anotherConflictIsNotRetriedAndItsOutcomeIsKnown() {
+        server.enqueue(json(409, "{\"errors\": [{\"code\": \"EVENT_KEY_ALREADY_EXISTS\", \"message\": \"exists\"}]}"));
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(server.getRequestCount()).isEqualTo(1);
+        assertThat(e.outcomeIsUnknown()).isFalse();
+    }
+
+    @Test
+    public void aClientErrorIsNotRetriedAndItsOutcomeIsKnown() {
+        server.enqueue(json(400, "{\"errors\": [{\"code\": \"CHART_NOT_FOUND\", \"message\": \"not found\"}]}"));
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(server.getRequestCount()).isEqualTo(1);
+        assertThat(e.outcomeIsUnknown()).isFalse();
+    }
+
+    @Test
+    public void aRateLimitedWriteHasAKnownOutcome() {
+        server.enqueue(json(429, "{\"errors\": [{\"code\": \"RATE_LIMIT_EXCEEDED\", \"message\": \"slow down\"}]}"));
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().maxRetries(0).stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(e.outcomeIsUnknown()).isFalse();
+    }
+
+    @Test
+    public void aRedirectOnAWriteIsNotFollowedAndHasAnUnknownOutcome() {
+        server.enqueue(new MockResponse.Builder().code(302).setHeader("Location", server.url("/elsewhere")).build());
+        server.enqueue(json(200, "{}"));
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(server.getRequestCount()).isEqualTo(1);
+        assertThat(e.outcomeIsUnknown()).isTrue();
+    }
+
+    @Test
+    public void aWriteThatIsNeverSentIsRetriedAndHasAKnownOutcome() throws IOException {
+        String url = urlNobodyListensOn();
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().maxRetries(2).stringResponse(UnirestWrapper.post(url).body("{}")));
+
+        assertThat(clock.sleeps).hasSize(2);
+        assertThat(e.outcomeIsUnknown()).isFalse();
+        assertThat(e.idempotencyKey).isNotNull();
+    }
+
+    @Test
+    public void aReadThatIsNeverSentIsRetried() throws IOException {
+        String url = urlNobodyListensOn();
+
+        assertThrows(SeatsioException.class, () -> wrapper().maxRetries(2).stringResponse(UnirestWrapper.get(url)));
+
+        assertThat(clock.sleeps).hasSize(2);
+    }
+
+    static Stream<MockResponse> lostResponses() {
+        return Stream.of(
+                new MockResponse.Builder().onResponseStart(SocketEffect.ShutdownConnection.INSTANCE).build(),
+                json(200, "{\"a\": \"long enough to be cut off\"}").newBuilder().onResponseBody(SocketEffect.ShutdownConnection.INSTANCE).build()
+        );
+    }
+
+    @ParameterizedTest
+    @MethodSource("lostResponses")
+    public void aLostResponseOnAWriteIsRetriedWithTheSameKey(MockResponse lost) throws InterruptedException {
+        server.enqueue(lost);
+        server.enqueue(json(200, "{}"));
+
+        wrapper().stringResponse(UnirestWrapper.post(url()).body("{}"));
+
+        assertThat(sentKey()).isNotNull().isEqualTo(sentKey());
+    }
+
+    @ParameterizedTest
+    @MethodSource("lostResponses")
+    public void aWriteWhoseResponsesKeepGettingLostHasAnUnknownOutcome(MockResponse lost) {
+        for (int i = 0; i < 3; i++) {
+            server.enqueue(lost);
+        }
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().maxRetries(2).stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(server.getRequestCount()).isEqualTo(3);
+        assertThat(e.outcomeIsUnknown()).isTrue();
+        assertThat(e.idempotencyKey).isNotNull();
+    }
+
+    @ParameterizedTest
+    @MethodSource("lostResponses")
+    public void theHttpLibraryDoesNotResendAWriteByItself(MockResponse lost) {
+        server.enqueue(lost);
+        server.enqueue(json(200, "{}"));
+
+        assertThrows(SeatsioException.class, () -> wrapper().maxRetries(0).stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(server.getRequestCount()).isEqualTo(1);
+    }
+
+    @Test
+    public void noRetryStartsMoreThanFiveMinutesAfterTheCallStarted() {
+        server.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                return serverError();
+            }
+        });
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().maxRetries(100).stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(clock.sleeps).hasSizeLessThan(100);
+        assertThat(clock.sleeps.stream().mapToLong(Long::longValue).sum()).isLessThanOrEqualTo(300_000L);
+        assertThat(e.outcomeIsUnknown()).isTrue();
+    }
+
+    @ParameterizedTest
+    @MethodSource("retryableResponses")
+    public void maxRetriesZeroTurnsOffEveryRetry(MockResponse reply) {
+        server.enqueue(reply);
+        server.enqueue(json(200, "{}"));
+
+        assertThrows(SeatsioException.class, () -> wrapper().maxRetries(0).stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(server.getRequestCount()).isEqualTo(1);
+        assertThat(clock.sleeps).isEmpty();
+    }
+
+    static Stream<MockResponse> retryableResponses() {
+        return Stream.concat(Stream.of(serverError(), keyInUse(), json(429, "{}")), lostResponses());
+    }
+
+    @Test
+    public void maxRetriesZeroAlsoTurnsOffRetryingAWriteThatIsNeverSent() throws IOException {
+        String url = urlNobodyListensOn();
+
+        assertThrows(SeatsioException.class, () -> wrapper().maxRetries(0).stringResponse(UnirestWrapper.post(url).body("{}")));
+
+        assertThat(clock.sleeps).isEmpty();
+    }
+
+    private static String urlNobodyListensOn() throws IOException {
+        try (ServerSocket socket = new ServerSocket(0)) {
+            return "http://localhost:" + socket.getLocalPort() + "/";
+        }
+    }
+
+    private static MockResponse keyInUse() {
+        return json(409, "{\"errors\": [{\"code\": \"IDEMPOTENCY_KEY_IN_USE\", \"message\": \"in use\"}]}");
+    }
+
+    private UnirestWrapper wrapper() {
+        return new UnirestWrapper("secretKey", null, clock);
+    }
+
+    private String url() {
+        return server.url("/").toString();
+    }
+
+    private String sentKey() throws InterruptedException {
+        return server.takeRequest().getHeaders().get(UnirestWrapper.IDEMPOTENCY_KEY_HEADER);
+    }
+
+    private static MockResponse serverError() {
+        return json(500, "{\"errors\": [{\"code\": \"INTERNAL_ERROR\", \"message\": \"oops\"}]}");
+    }
+}

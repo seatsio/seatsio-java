@@ -60,7 +60,7 @@ public class IdempotencyKeyTest {
     @Test
     public void failedRequestsExposeTheirIdempotencyKey() {
         try {
-            new UnirestWrapper("secretKey", null).stringResponse(post(httpbinUrl("/status/500")).body("{}"));
+            new UnirestWrapper("secretKey", null).maxRetries(0).stringResponse(post(httpbinUrl("/status/500")).body("{}"));
             fail("expected exception");
         } catch (SeatsioException e) {
             assertThat(e.idempotencyKey.version()).isEqualTo(4);
@@ -115,7 +115,7 @@ public class IdempotencyKeyTest {
             server.enqueue(reply);
             server.start();
 
-            SeatsioException e = assertThrows(SeatsioException.class, () -> new UnirestWrapper("secretKey", null).stringResponse(post(server.url("/").toString()).body("{}")));
+            SeatsioException e = assertThrows(SeatsioException.class, () -> new UnirestWrapper("secretKey", null).maxRetries(0).stringResponse(post(server.url("/").toString()).body("{}")));
 
             assertThat(e.idempotencyKey.toString()).isEqualTo(server.takeRequest().getHeaders().get(UnirestWrapper.IDEMPOTENCY_KEY_HEADER));
         }
@@ -128,7 +128,7 @@ public class IdempotencyKeyTest {
             server.enqueue(reply);
             server.start();
 
-            SeatsioException e = assertThrows(SeatsioException.class, () -> new UnirestWrapper("secretKey", null).stringResponse(get(server.url("/").toString())));
+            SeatsioException e = assertThrows(SeatsioException.class, () -> new UnirestWrapper("secretKey", null).maxRetries(0).stringResponse(get(server.url("/").toString())));
 
             assertThat(e.idempotencyKey).isNull();
         }

@@ -32,6 +32,15 @@ public class ErrorResponse {
         }
     }
 
+    public static boolean isIdempotencyKeyInUse(RawResponse response, byte[] responseBody) {
+        if (response.getStatus() != 409) {
+            return false;
+        }
+        ErrorResponse errorResponse = parseIfAny(response, responseBody);
+        return errorResponse != null && errorResponse.hasErrorCode()
+                && errorResponse.errors.stream().anyMatch(e -> "IDEMPOTENCY_KEY_IN_USE".equals(e.getCode()));
+    }
+
     public boolean hasErrorCode() {
         return errors != null && !errors.isEmpty();
     }

@@ -78,7 +78,7 @@ public class IdempotencyTest extends SeatsioClientTest {
     }
 
     @Test
-    public void retryingALostResponseByHandWithTheSameKeyCreatesOneEvent() throws Exception {
+    public void aLostResponseIsRetriedAutomaticallyAndCreatesOneEvent() throws Exception {
         useTestCompanyWithIdempotencyEnabled();
         String chartKey = createTestChart();
         try (MockWebServer proxy = new MockWebServer()) {
@@ -88,7 +88,26 @@ public class IdempotencyTest extends SeatsioClientTest {
             SeatsioClient clientViaProxy = new SeatsioClient(user.secretKey, null, proxyUrl.substring(0, proxyUrl.length() - 1));
 
             Event first = clientViaProxy.events.create(chartKey);
+            Event second = clientViaProxy.events.create(chartKey);
+
+            assertThat(proxy.getRequestCount()).isEqualTo(3);
+            assertThat(client.events.listAll()).extracting(Event::id).containsExactlyInAnyOrder(first.id(), second.id());
+        }
+    }
+
+    @Test
+    public void retryingALostResponseByHandWithTheSameKeyCreatesOneEvent() throws Exception {
+        useTestCompanyWithIdempotencyEnabled();
+        String chartKey = createTestChart();
+        try (MockWebServer proxy = new MockWebServer()) {
+            proxy.setDispatcher(forwardingButDroppingTheResponseOfRequest(2));
+            proxy.start();
+            String proxyUrl = proxy.url("/").toString();
+            SeatsioClient clientViaProxy = new SeatsioClient(user.secretKey, null, proxyUrl.substring(0, proxyUrl.length() - 1)).maxRetries(0);
+
+            Event first = clientViaProxy.events.create(chartKey);
             SeatsioException e = assertThrows(SeatsioException.class, () -> clientViaProxy.events.create(chartKey));
+            assertThat(e.outcomeIsUnknown()).isTrue();
             Event retried = client.withIdempotencyKey(e.idempotencyKey).events.create(chartKey);
 
             assertThat(proxy.getRequestCount()).isEqualTo(2);

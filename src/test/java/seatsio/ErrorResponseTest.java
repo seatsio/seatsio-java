@@ -36,7 +36,7 @@ public class ErrorResponseTest {
     public void jsonObjectWithoutAnErrorCodeGivesAGenericMessageAndNoErrors(String body) {
         server.enqueue(json(500, body));
 
-        SeatsioException e = assertThrows(SeatsioException.class, () -> new UnirestWrapper("secretKey", null).stringResponse(get(url())));
+        SeatsioException e = assertThrows(SeatsioException.class, () -> new UnirestWrapper("secretKey", null).maxRetries(0).stringResponse(get(url())));
 
         assertThat(e.getMessage()).isEqualTo("GET " + url() + " resulted in a 500 Server Error response. Body: " + body);
         assertThat(e.errors).isEmpty();
@@ -47,7 +47,7 @@ public class ErrorResponseTest {
     public void jsonObjectWithoutErrorsLeavesErrorsNullAsForANonJsonBody(String body) {
         server.enqueue(json(500, body));
 
-        SeatsioException e = assertThrows(SeatsioException.class, () -> new UnirestWrapper("secretKey", null).stringResponse(get(url())));
+        SeatsioException e = assertThrows(SeatsioException.class, () -> new UnirestWrapper("secretKey", null).maxRetries(0).stringResponse(get(url())));
 
         assertThat(e.getMessage()).isEqualTo("GET " + url() + " resulted in a 500 Server Error response. Body: " + body);
         assertThat(e.errors).isNull();
@@ -58,7 +58,7 @@ public class ErrorResponseTest {
         String body = "{\"errors\": [], \"requestId\": \"abc\"}";
         server.enqueue(json(400, body));
 
-        SeatsioException e = assertThrows(SeatsioException.class, () -> new UnirestWrapper("secretKey", null).stringResponse(get(url())));
+        SeatsioException e = assertThrows(SeatsioException.class, () -> new UnirestWrapper("secretKey", null).maxRetries(0).stringResponse(get(url())));
 
         assertThat(e.getMessage()).isEqualTo("GET " + url() + " resulted in a 400 Client Error response. Body: " + body);
         assertThat(e.errors).isEmpty();
@@ -70,7 +70,7 @@ public class ErrorResponseTest {
     public void bodyThatIsNotAJsonObjectGivesAGenericException(String body) {
         server.enqueue(json(500, body));
 
-        SeatsioException e = assertThrows(SeatsioException.class, () -> new UnirestWrapper("secretKey", null).stringResponse(get(url())));
+        SeatsioException e = assertThrows(SeatsioException.class, () -> new UnirestWrapper("secretKey", null).maxRetries(0).stringResponse(get(url())));
 
         assertThat(e.getMessage()).isEqualTo("GET " + url() + " resulted in a 500 Server Error response. Body: " + body);
         assertThat(e.errors).isNull();
@@ -81,7 +81,7 @@ public class ErrorResponseTest {
     public void errorResponseWithoutContentTypeGivesAGenericException() {
         server.enqueue(new MockResponse.Builder().code(500).body("{}").build());
 
-        SeatsioException e = assertThrows(SeatsioException.class, () -> new UnirestWrapper("secretKey", null).stringResponse(get(url())));
+        SeatsioException e = assertThrows(SeatsioException.class, () -> new UnirestWrapper("secretKey", null).maxRetries(0).stringResponse(get(url())));
 
         assertThat(e.getMessage()).endsWith("resulted in a 500 Server Error response. Body: {}");
     }
