@@ -283,12 +283,12 @@ try {
     client.events.create(chartKey);
 } catch (SeatsioException e) {
     if (e.outcomeIsUnknown()) {
-        client.withIdempotencyKey(e.idempotencyKey).events.create(chartKey);
+        client.withIdempotencyKey(e.idempotencyKey).maxRetries(0).events.create(chartKey);
     }
 }
 ```
 
-- Retry within 5 minutes of the original call. After 10 minutes the server has forgotten the key, and a retry executes the operation again.
+- Retry within 5 minutes of the original call, and with `maxRetries(0)`: otherwise the retry runs its own retries for up to 5 more minutes. After 10 minutes the server has forgotten the key, and a retry executes the operation again. If the exception comes more than 5 minutes after the original call, don't retry.
 - Use a key for one operation only, and send the same request with it. A different request with the same key is rejected with a `422`.
 - Don't send the same key from two threads at once.
 
