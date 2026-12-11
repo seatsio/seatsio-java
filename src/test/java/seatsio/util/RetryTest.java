@@ -212,6 +212,30 @@ public class RetryTest {
         assertThat(server.getRequestCount()).isEqualTo(1);
     }
 
+    @ParameterizedTest
+    @MethodSource("lostResponses")
+    public void aLostResponseOnAReadIsRetried(MockResponse lost) {
+        server.enqueue(lost);
+        server.enqueue(json(200, "{\"ok\": true}"));
+
+        String response = wrapper().maxRetries(1).stringResponse(UnirestWrapper.get(url()));
+
+        assertThat(response).isEqualTo("{\"ok\": true}");
+    }
+
+    @ParameterizedTest
+    @MethodSource("lostResponses")
+    public void aReadWhoseResponsesKeepGettingLostHasAKnownOutcome(MockResponse lost) {
+        for (int i = 0; i < 10; i++) {
+            server.enqueue(lost);
+        }
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().maxRetries(1).stringResponse(UnirestWrapper.get(url())));
+
+        assertThat(e.outcomeIsUnknown()).isFalse();
+        assertThat(e.idempotencyKey).isNull();
+    }
+
     @Test
     public void aWriteWhoseResponseTimesOutIsRetriedWithTheSameKey() throws InterruptedException {
         server.enqueue(timedOut());
