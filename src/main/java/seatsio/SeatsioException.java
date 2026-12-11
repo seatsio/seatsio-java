@@ -17,10 +17,6 @@ public class SeatsioException extends RuntimeException {
 
     public List<ApiError> errors;
     public String requestId;
-    /**
-     * The {@code Idempotency-Key} sent with a write (any request other than {@code GET}, {@code HEAD}, {@code OPTIONS}
-     * or {@code TRACE}), or {@code null} for other requests.
-     */
     public UUID idempotencyKey;
     private boolean outcomeIsUnknown;
 
@@ -32,9 +28,6 @@ public class SeatsioException extends RuntimeException {
         this(t, request, false);
     }
 
-    /**
-     * @param outcomeIsUnknown whether a write may or may not have run; ignored for requests without an idempotency key
-     */
     public SeatsioException(Throwable t, HttpRequest request, boolean outcomeIsUnknown) {
         super("Error while executing " + request.getHttpMethod() + " " + request.getUrl(), t);
         this.idempotencyKey = idempotencyKey(request);
@@ -57,9 +50,6 @@ public class SeatsioException extends RuntimeException {
         return from(request, response, responseBody, false);
     }
 
-    /**
-     * @param outcomeIsUnknown whether a write may or may not have run; ignored for requests without an idempotency key
-     */
     public static SeatsioException from(HttpRequest request, RawResponse response, byte[] responseBody, boolean outcomeIsUnknown) {
         SeatsioException exception = create(request, response, responseBody);
         exception.idempotencyKey = idempotencyKey(request);
@@ -67,12 +57,6 @@ public class SeatsioException extends RuntimeException {
         return exception;
     }
 
-    /**
-     * {@code true} when this is a write (any request other than {@code GET}, {@code HEAD}, {@code OPTIONS} or
-     * {@code TRACE}) that may or may not have been executed: an attempt's response was lost, or was a {@code 5xx}, a
-     * redirect or {@code IDEMPOTENCY_KEY_IN_USE}, and no later attempt got a definite answer from a server that honoured
-     * the key. Retrying it by hand with {@code client.withIdempotencyKey(e.idempotencyKey)} is safe.
-     */
     public boolean outcomeIsUnknown() {
         return outcomeIsUnknown;
     }

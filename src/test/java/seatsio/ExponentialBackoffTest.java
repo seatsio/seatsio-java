@@ -19,8 +19,8 @@ public class ExponentialBackoffTest {
             throw new RuntimeException("Should have failed");
         } catch (SeatsioException e) {
             long waitTime = Instant.now().toEpochMilli() - start.toEpochMilli();
-            // 5 retries; each waits between half and all of 400, 800, 1600, 3200 and 6400 ms (jitter), so 6200 to 12400 ms in total
-            assertThat(waitTime).isGreaterThanOrEqualTo(6200);
+            long shortestTotalWait = (400 + 800 + 1600 + 3200 + 6400) / 2;
+            assertThat(waitTime).isGreaterThanOrEqualTo(shortestTotalWait);
             assertThat(waitTime).isLessThan(20000);
         }
     }

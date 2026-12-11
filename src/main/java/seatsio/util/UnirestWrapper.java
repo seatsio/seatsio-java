@@ -18,7 +18,6 @@ public class UnirestWrapper {
             .socketTimeout(10000)
             .concurrency(200, 200));
 
-    // Only the retry loop below may resend a write, and a redirect on a write is an error, not something to follow.
     private static final UnirestInstance writes = new UnirestInstance(new Config()
             .socketTimeout(10000)
             .concurrency(200, 200)
@@ -29,8 +28,8 @@ public class UnirestWrapper {
     private static final String IDEMPOTENCY_KEY_STATUS_HEADER = "Idempotency-Key-Status";
     private static final Set<HttpMethod> SAFE_METHODS = Set.of(HttpMethod.GET, HttpMethod.HEAD, HttpMethod.OPTIONS, HttpMethod.TRACE);
     private static final long MAX_RETRY_AFTER_MILLIS = Duration.ofSeconds(30).toMillis();
-    // Well inside the 10 minutes for which the server remembers an idempotency key
-    private static final long RETRY_DEADLINE_MILLIS = Duration.ofMinutes(5).toMillis();
+    private static final Duration SERVER_KEY_LIFETIME = Duration.ofMinutes(10);
+    private static final long RETRY_DEADLINE_MILLIS = SERVER_KEY_LIFETIME.dividedBy(2).toMillis();
 
     private int maxRetries = 5;
     private final String secretKey;
@@ -53,10 +52,6 @@ public class UnirestWrapper {
         this.clock = clock;
     }
 
-    /**
-     * A wrapper that sends {@code idempotencyKey} with every write (any request other than {@code GET}, {@code HEAD},
-     * {@code OPTIONS} or {@code TRACE}), with the same settings as this one.
-     */
     public UnirestWrapper withIdempotencyKey(UUID idempotencyKey) {
         if (idempotencyKey == null || idempotencyKey.version() != 4 || idempotencyKey.variant() != 2) {
             throw new IllegalArgumentException("Idempotency key " + idempotencyKey + " is not a v4 UUID");
@@ -84,7 +79,6 @@ public class UnirestWrapper {
 
     private byte[] execute(HttpRequest request) {
         long deadline = clock.millis() + RETRY_DEADLINE_MILLIS;
-        // Set by an attempt that may have run, and kept until a later attempt gets a definite answer
         boolean outcomeIsUnknown = false;
         for (int retryCount = 0; ; retryCount++) {
             AtomicReference<RawResponse> response = new AtomicReference<>();
@@ -99,7 +93,6 @@ public class UnirestWrapper {
                 failure = e.getCause() instanceof IOException ? e.getCause() : e;
             }
             if (failure == null && responseBody.get() == null) {
-                // Unirest gives no body, rather than an exception, when the connection broke while reading it
                 failure = new IOException("The response body could not be read in full");
             }
             if (failure != null) {
@@ -116,11 +109,6 @@ public class UnirestWrapper {
         }
     }
 
-    /**
-     * A 429 says nothing about earlier attempts. Any other answer to a request with the same key is the outcome of the
-     * write: unknown for a 5xx, a redirect or a key in use, known for the rest. An answer that ignored the key is not the
-     * outcome of earlier attempts, which may have run as well.
-     */
     private static boolean outcomeIsUnknownAfter(RawResponse response, byte[] responseBody, boolean outcomeWasUnknown) {
         int status = response.getStatus();
         if (status == 429) {
@@ -130,9 +118,6 @@ public class UnirestWrapper {
         return unknown || (outcomeWasUnknown && keyWasIgnored(response));
     }
 
-    /**
-     * A 5xx that ignored the key is not retried: the write may have run, and a retry would run it again.
-     */
     private static boolean isRetryable(RawResponse response, byte[] responseBody) {
         return response.getStatus() == 429
                 || (response.getStatus() >= 500 && !keyWasIgnored(response))

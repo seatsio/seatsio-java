@@ -9,10 +9,6 @@ import java.net.ConnectException;
 import java.net.NoRouteToHostException;
 import java.net.UnknownHostException;
 
-/**
- * Sorts out why a request got no response. A request that was never sent can't have reached the server. Any other
- * I/O failure is a lost response: the server may or may not have handled the request.
- */
 class ConnectionFailures {
 
     static boolean neverSent(Throwable failure) {
@@ -28,9 +24,6 @@ class ConnectionFailures {
         return false;
     }
 
-    /**
-     * Never sent or lost response. A protocol error (an unsupported URL scheme, an invalid response) is not retryable.
-     */
     static boolean isRetryable(Throwable failure) {
         if (neverSent(failure)) {
             return true;
