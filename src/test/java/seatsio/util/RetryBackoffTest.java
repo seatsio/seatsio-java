@@ -82,6 +82,18 @@ public class RetryBackoffTest {
     }
 
     @Test
+    public void aRequestThatStaysRateLimitedThrowsRateLimitExceededException() {
+        for (int i = 0; i < 6; i++) {
+            server.enqueue(rateLimited());
+        }
+
+        assertThrows(RateLimitExceededException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url())));
+
+        assertThat(server.getRequestCount()).isEqualTo(6);
+        assertThat(clock.sleeps).hasSize(5);
+    }
+
+    @Test
     public void aRetryAfterHeaderOfThirtySecondsIsWaitedFor() {
         server.enqueue(rateLimited().newBuilder().setHeader("Retry-After", "30").build());
         server.enqueue(json(200, "{}"));

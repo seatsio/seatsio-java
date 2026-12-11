@@ -18,7 +18,6 @@ public class ExponentialBackoffTest {
             new UnirestWrapper("secretKey", null).stringResponse(get(httpbinUrl("/status/429")));
             throw new RuntimeException("Should have failed");
         } catch (SeatsioException e) {
-            // TODO: check for RateLimitExceededException when httpbin supports status 429 with a JSON response body
             long waitTime = Instant.now().toEpochMilli() - start.toEpochMilli();
             // 5 retries; each waits between half and all of 400, 800, 1600, 3200 and 6400 ms (jitter), so 6200 to 12400 ms in total
             assertThat(waitTime).isGreaterThanOrEqualTo(6200);
