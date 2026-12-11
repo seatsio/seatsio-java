@@ -13,9 +13,9 @@ import java.net.UnknownHostException;
  * Sorts out why a request got no response. A request that was never sent can't have reached the server. Any other
  * I/O failure is a lost response: the server may or may not have handled the request.
  */
-public class ConnectionFailures {
+class ConnectionFailures {
 
-    public static boolean neverSent(Throwable failure) {
+    static boolean neverSent(Throwable failure) {
         for (Throwable t = failure; t != null; t = t.getCause()) {
             if (t instanceof ConnectException
                     || t instanceof ConnectTimeoutException
