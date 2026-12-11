@@ -5,7 +5,7 @@ import java.util.List;
 
 class FakeClock implements RetryClock {
     final List<Long> sleeps = new ArrayList<>();
-    long now;
+    volatile long now;
     Runnable onSleep = () -> {};
 
     @Override

@@ -19,7 +19,9 @@ import java.io.IOException;
 import java.net.ConnectException;
 import java.net.ServerSocket;
 import java.net.SocketTimeoutException;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
@@ -362,17 +364,19 @@ public class RetryTest {
 
     @Test
     public void noRetryStartsMoreThanFiveMinutesAfterTheCallStarted() {
+        List<Long> attemptStarts = new CopyOnWriteArrayList<>();
         server.setDispatcher(new Dispatcher() {
             @Override
             public MockResponse dispatch(RecordedRequest request) {
+                attemptStarts.add(clock.now);
+                clock.now += 60_000;
                 return serverError();
             }
         });
 
         SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().maxRetries(100).stringResponse(UnirestWrapper.post(url()).body("{}")));
 
-        assertThat(clock.sleeps).hasSizeLessThan(100);
-        assertThat(clock.sleeps.stream().mapToLong(Long::longValue).sum()).isLessThanOrEqualTo(300_000L);
+        assertThat(attemptStarts).hasSize(5).allSatisfy(start -> assertThat(start).isLessThanOrEqualTo(300_000L));
         assertThat(e.outcomeIsUnknown()).isTrue();
     }
 
