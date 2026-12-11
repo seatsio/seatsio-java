@@ -62,6 +62,26 @@ public class RetryBackoffTest {
     }
 
     @Test
+    public void aRetryAfterHeaderOnAServerErrorLengthensTheWait() {
+        server.enqueue(json(503, "{}").newBuilder().setHeader("Retry-After", "7").build());
+        server.enqueue(json(200, "{}"));
+
+        wrapper().stringResponse(UnirestWrapper.post(url()));
+
+        assertThat(clock.sleeps).containsExactly(7000L);
+    }
+
+    @Test
+    public void aRetryAfterHeaderOnAKeyInUseLengthensTheWait() {
+        server.enqueue(json(409, "{\"errors\": [{\"code\": \"IDEMPOTENCY_KEY_IN_USE\", \"message\": \"in use\"}]}").newBuilder().setHeader("Retry-After", "7").build());
+        server.enqueue(json(200, "{}"));
+
+        wrapper().stringResponse(UnirestWrapper.post(url()));
+
+        assertThat(clock.sleeps).containsExactly(7000L);
+    }
+
+    @Test
     public void aRetryAfterHeaderOfThirtySecondsIsWaitedFor() {
         server.enqueue(rateLimited().newBuilder().setHeader("Retry-After", "30").build());
         server.enqueue(json(200, "{}"));
