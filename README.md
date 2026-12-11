@@ -262,7 +262,7 @@ The client retries a request automatically, with the same idempotency key, when:
 
 Other errors are not retried. A redirect on a write is not followed: it results in a `SeatsioException`.
 
-The wait between retries grows exponentially and is randomized (jitter), so that concurrent clients don't retry in lockstep. When the response has a `Retry-After` header in seconds, the client waits at least that long. If `Retry-After` is more than 30 seconds (for example, when a daily limit was reached), the client doesn't wait and throws a `RateLimitExceededException` right away.
+The wait between retries grows exponentially and is randomized (jitter), so that concurrent clients don't retry in lockstep. When the response has a `Retry-After` header in seconds, the client waits at least that long. If `Retry-After` is more than 30 seconds (for example, when a daily limit was reached), the client doesn't wait and throws the exception for that response right away.
 
 By default the client retries 5 times before giving up. It doesn't start a retry more than 5 minutes after the first attempt. It stops retrying when its thread is interrupted, and keeps the interrupt flag set. When it gives up, it throws the exception for the last attempt, with the I/O exception as its cause when no response arrived: a `RateLimitExceededException` (a subclass of `SeatsioException`) for a `429`, a `SeatsioException` otherwise.
 

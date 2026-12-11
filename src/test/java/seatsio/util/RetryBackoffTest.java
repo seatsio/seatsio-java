@@ -9,6 +9,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
+import seatsio.SeatsioException;
 import seatsio.exceptions.RateLimitExceededException;
 
 import java.io.IOException;
@@ -79,6 +80,18 @@ public class RetryBackoffTest {
         wrapper().stringResponse(UnirestWrapper.post(url()));
 
         assertThat(clock.sleeps).containsExactly(7000L);
+    }
+
+    @Test
+    public void aRetryAfterHeaderOfMoreThanThirtySecondsOnAServerErrorFailsRightAway() {
+        server.enqueue(json(503, "{}").newBuilder().setHeader("Retry-After", "86400").build());
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url())));
+
+        assertThat(e).isNotInstanceOf(RateLimitExceededException.class);
+        assertThat(e.outcomeIsUnknown()).isTrue();
+        assertThat(server.getRequestCount()).isEqualTo(1);
+        assertThat(clock.sleeps).isEmpty();
     }
 
     @Test
