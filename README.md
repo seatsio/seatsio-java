@@ -288,7 +288,7 @@ try {
 }
 ```
 
-- Retry within 5 minutes. After 10 minutes the server has forgotten the key, and a retry executes the operation again.
+- Retry within 5 minutes of the original call. After 10 minutes the server has forgotten the key, and a retry executes the operation again.
 - Use a key for one operation only, and send the same request with it. A different request with the same key is rejected with a `422`.
 - Don't send the same key from two threads at once.
 
