@@ -186,14 +186,6 @@ public class UnirestWrapper {
         return request;
     }
 
-    public static void sleep(long millis) {
-        try {
-            Thread.sleep(millis);
-        } catch (InterruptedException e) {
-            throw new RuntimeException(e);
-        }
-    }
-
     public UnirestWrapper maxRetries(int maxRetries) {
         this.maxRetries = maxRetries;
         return this;
