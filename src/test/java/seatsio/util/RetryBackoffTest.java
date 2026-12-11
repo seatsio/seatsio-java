@@ -9,14 +9,21 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import seatsio.SeatsioException;
 import seatsio.exceptions.RateLimitExceededException;
 
 import java.io.IOException;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static seatsio.MockResponses.json;
+import static seatsio.MockResponses.keyInUse;
+import static seatsio.MockResponses.rateLimited;
+import static seatsio.MockResponses.serverError;
+import static seatsio.MockResponses.withRetryAfter;
 
 public class RetryBackoffTest {
 
@@ -52,9 +59,10 @@ public class RetryBackoffTest {
         }
     }
 
-    @Test
-    public void aRetryAfterHeaderLengthensTheWait() {
-        server.enqueue(rateLimited().newBuilder().setHeader("Retry-After", "7").build());
+    @ParameterizedTest
+    @MethodSource("retryableResponses")
+    public void aRetryAfterHeaderLengthensTheWait(MockResponse reply) {
+        server.enqueue(withRetryAfter(reply, "7"));
         server.enqueue(json(200, "{}"));
 
         wrapper().stringResponse(UnirestWrapper.post(url()));
@@ -62,29 +70,10 @@ public class RetryBackoffTest {
         assertThat(clock.sleeps).containsExactly(7000L);
     }
 
-    @Test
-    public void aRetryAfterHeaderOnAServerErrorLengthensTheWait() {
-        server.enqueue(json(503, "{}").newBuilder().setHeader("Retry-After", "7").build());
-        server.enqueue(json(200, "{}"));
-
-        wrapper().stringResponse(UnirestWrapper.post(url()));
-
-        assertThat(clock.sleeps).containsExactly(7000L);
-    }
-
-    @Test
-    public void aRetryAfterHeaderOnAKeyInUseLengthensTheWait() {
-        server.enqueue(json(409, "{\"errors\": [{\"code\": \"IDEMPOTENCY_KEY_IN_USE\", \"message\": \"in use\"}]}").newBuilder().setHeader("Retry-After", "7").build());
-        server.enqueue(json(200, "{}"));
-
-        wrapper().stringResponse(UnirestWrapper.post(url()));
-
-        assertThat(clock.sleeps).containsExactly(7000L);
-    }
-
-    @Test
-    public void aRetryAfterHeaderOfMoreThanThirtySecondsOnAServerErrorFailsRightAway() {
-        server.enqueue(json(503, "{}").newBuilder().setHeader("Retry-After", "86400").build());
+    @ParameterizedTest
+    @MethodSource("serverErrorAndKeyInUse")
+    public void aRetryAfterHeaderOfMoreThanThirtySecondsOnAServerErrorOrAKeyInUseFailsRightAway(MockResponse reply) {
+        server.enqueue(withRetryAfter(reply, "86400"));
 
         SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url())));
 
@@ -108,7 +97,7 @@ public class RetryBackoffTest {
 
     @Test
     public void aRetryAfterHeaderOfThirtySecondsIsWaitedFor() {
-        server.enqueue(rateLimited().newBuilder().setHeader("Retry-After", "30").build());
+        server.enqueue(withRetryAfter(rateLimited(), "30"));
         server.enqueue(json(200, "{}"));
 
         wrapper().stringResponse(UnirestWrapper.post(url()));
@@ -118,7 +107,7 @@ public class RetryBackoffTest {
 
     @Test
     public void aRetryAfterHeaderOfMoreThanThirtySecondsFailsRightAway() {
-        server.enqueue(rateLimited().newBuilder().setHeader("Retry-After", "86400").build());
+        server.enqueue(withRetryAfter(rateLimited(), "86400"));
 
         assertThrows(RateLimitExceededException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url())));
 
@@ -128,7 +117,7 @@ public class RetryBackoffTest {
 
     @Test
     public void anUnparsableRetryAfterHeaderIsIgnored() {
-        server.enqueue(rateLimited().newBuilder().setHeader("Retry-After", "soon").build());
+        server.enqueue(withRetryAfter(rateLimited(), "soon"));
         server.enqueue(json(200, "{}"));
 
         wrapper().stringResponse(UnirestWrapper.post(url()));
@@ -174,7 +163,11 @@ public class RetryBackoffTest {
         return server.url("/").toString();
     }
 
-    private static MockResponse rateLimited() {
-        return json(429, "{\"errors\": [{\"code\": \"RATE_LIMIT_EXCEEDED\", \"message\": \"RATE_LIMIT_EXCEEDED\"}], \"requestId\": \"aRequestId\"}");
+    static Stream<MockResponse> retryableResponses() {
+        return Stream.of(rateLimited(), serverError(), keyInUse());
+    }
+
+    static Stream<MockResponse> serverErrorAndKeyInUse() {
+        return Stream.of(serverError(), keyInUse());
     }
 }

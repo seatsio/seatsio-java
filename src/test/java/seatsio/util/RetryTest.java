@@ -26,6 +26,8 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static seatsio.MockResponses.json;
+import static seatsio.MockResponses.keyInUse;
+import static seatsio.MockResponses.serverError;
 
 public class RetryTest {
 
@@ -413,10 +415,6 @@ public class RetryTest {
         return response.newBuilder().addHeader("Idempotency-Key-Status", status).build();
     }
 
-    private static MockResponse keyInUse() {
-        return json(409, "{\"errors\": [{\"code\": \"IDEMPOTENCY_KEY_IN_USE\", \"message\": \"in use\"}]}");
-    }
-
     private UnirestWrapper wrapper() {
         return new UnirestWrapper("secretKey", null, clock);
     }
@@ -427,9 +425,5 @@ public class RetryTest {
 
     private String sentKey() throws InterruptedException {
         return server.takeRequest().getHeaders().get(UnirestWrapper.IDEMPOTENCY_KEY_HEADER);
-    }
-
-    private static MockResponse serverError() {
-        return json(500, "{\"errors\": [{\"code\": \"INTERNAL_ERROR\", \"message\": \"oops\"}]}");
     }
 }
