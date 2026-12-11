@@ -70,8 +70,8 @@ public class SeatsioException extends RuntimeException {
     /**
      * {@code true} when this is a write (any request other than {@code GET}, {@code HEAD}, {@code OPTIONS} or
      * {@code TRACE}) that may or may not have been executed: an attempt's response was lost, or was a {@code 5xx}, a
-     * redirect or {@code IDEMPOTENCY_KEY_IN_USE}, and no later attempt got a definite answer. Retrying it by hand with
-     * {@code client.withIdempotencyKey(e.idempotencyKey)} is safe.
+     * redirect or {@code IDEMPOTENCY_KEY_IN_USE}, and no later attempt got a definite answer from a server that honoured
+     * the key. Retrying it by hand with {@code client.withIdempotencyKey(e.idempotencyKey)} is safe.
      */
     public boolean outcomeIsUnknown() {
         return outcomeIsUnknown;

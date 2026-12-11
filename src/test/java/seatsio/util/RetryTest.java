@@ -11,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import seatsio.SeatsioException;
 import seatsio.exceptions.RateLimitExceededException;
 
@@ -269,6 +270,59 @@ public class RetryTest {
         assertThat(e.outcomeIsUnknown()).isFalse();
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"ignored", " Ignored "})
+    public void aServerErrorThatIgnoredTheKeyIsNotRetriedAndItsOutcomeIsUnknown(String status) {
+        server.enqueue(keyStatus(serverError(), status));
+        server.enqueue(json(200, "{}"));
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(server.getRequestCount()).isEqualTo(1);
+        assertThat(e.outcomeIsUnknown()).isTrue();
+    }
+
+    @Test
+    public void aServerErrorThatHonoredTheKeyIsRetried() {
+        server.enqueue(keyStatus(serverError(), "executed"));
+        server.enqueue(json(200, "{}"));
+
+        wrapper().stringResponse(UnirestWrapper.post(url()).body("{}"));
+
+        assertThat(server.getRequestCount()).isEqualTo(2);
+    }
+
+    @Test
+    public void aRateLimitedWriteThatIgnoredTheKeyIsRetried() {
+        server.enqueue(keyStatus(json(429, "{}"), "ignored"));
+        server.enqueue(json(200, "{}"));
+
+        wrapper().stringResponse(UnirestWrapper.post(url()).body("{}"));
+
+        assertThat(server.getRequestCount()).isEqualTo(2);
+    }
+
+    @ParameterizedTest
+    @MethodSource("lostResponses")
+    public void aLostResponseFollowedByAClientErrorThatIgnoredTheKeyKeepsTheOutcomeUnknown(MockResponse lost) {
+        server.enqueue(lost);
+        server.enqueue(keyStatus(json(400, "{\"errors\": [{\"code\": \"OBJECT_ALREADY_BOOKED\", \"message\": \"booked\"}]}"), "ignored"));
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(server.getRequestCount()).isEqualTo(2);
+        assertThat(e.outcomeIsUnknown()).isTrue();
+    }
+
+    @Test
+    public void aClientErrorThatIgnoredTheKeyOnTheFirstAttemptHasAKnownOutcome() {
+        server.enqueue(keyStatus(json(400, "{\"errors\": [{\"code\": \"CHART_NOT_FOUND\", \"message\": \"not found\"}]}"), "ignored"));
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(e.outcomeIsUnknown()).isFalse();
+    }
+
     @Test
     public void aWrapperWithAnIdempotencyKeyKeepsMaxRetries() {
         server.enqueue(serverError());
@@ -329,6 +383,10 @@ public class RetryTest {
 
     private static MockResponse timedOut() {
         return json(200, "{}").newBuilder().headersDelay(2, TimeUnit.SECONDS).build();
+    }
+
+    private static MockResponse keyStatus(MockResponse response, String status) {
+        return response.newBuilder().addHeader("Idempotency-Key-Status", status).build();
     }
 
     private static MockResponse keyInUse() {

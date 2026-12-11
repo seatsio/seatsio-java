@@ -242,7 +242,7 @@ This exception contains a message string describing what went wrong, and also th
 - `errors`: a list of errors that the server returned. In most cases, this array will contain only one element, an instance of ApiError, containing an error code and a message.
 - `requestId`: the identifier of the request you made. Please mention this to us when you have questions, as it will make debugging easier.
 - `idempotencyKey`: the `Idempotency-Key` (a `UUID`) sent with a write (see [Idempotency](#idempotency)), or `null` for other requests.
-- `outcomeIsUnknown()`: `true` when a write may or may not have been executed: an attempt's response was lost, or the server answered with a `5xx`, a redirect or `IDEMPOTENCY_KEY_IN_USE`, and no later retry got a definite answer. See [Retrying by hand](#retrying-by-hand).
+- `outcomeIsUnknown()`: `true` when a write may or may not have been executed: an attempt's response was lost, or the server answered with a `5xx`, a redirect or `IDEMPOTENCY_KEY_IN_USE`, and no later retry got a definite answer from a server that honoured the key. See [Retrying by hand](#retrying-by-hand).
 
 If the server returns an error response without an error code (for example, an empty `errors` array), `errors` is what the server sent (an empty list, or `null` when the response has none), `requestId` is still set if the response contains one, and the message contains the HTTP status and the response body. If the response body is not a JSON object, `errors` and `requestId` are `null`.
 
@@ -257,7 +257,7 @@ The client retries a request automatically, with the same idempotency key, when:
 - the request didn't reach the server (for example, the connection was refused);
 - the response was lost (for example, a read timeout or a connection reset);
 - the server was rate limiting (`429 - Too Many Requests`);
-- the server had an internal error (`5xx`);
+- the server had an internal error (`5xx`), unless it answered `Idempotency-Key-Status: ignored`: then the write may have run, and a retry would run it again;
 - an earlier request with the same key was still being executed (`409` with error code `IDEMPOTENCY_KEY_IN_USE`).
 
 Other errors are not retried. A redirect on a write is not followed: it results in a `SeatsioException`.

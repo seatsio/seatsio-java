@@ -26,6 +26,7 @@ public class UnirestWrapper {
             .followRedirects(false));
 
     public static final String IDEMPOTENCY_KEY_HEADER = "Idempotency-Key";
+    private static final String IDEMPOTENCY_KEY_STATUS_HEADER = "Idempotency-Key-Status";
     private static final Set<HttpMethod> SAFE_METHODS = Set.of(HttpMethod.GET, HttpMethod.HEAD, HttpMethod.OPTIONS, HttpMethod.TRACE);
     private static final long MAX_RETRY_AFTER_MILLIS = Duration.ofSeconds(30).toMillis();
     // Well inside the 10 minutes for which the server remembers an idempotency key
@@ -117,18 +118,30 @@ public class UnirestWrapper {
 
     /**
      * A 429 says nothing about earlier attempts. Any other answer to a request with the same key is the outcome of the
-     * write: unknown for a 5xx, a redirect or a key in use, known for the rest.
+     * write: unknown for a 5xx, a redirect or a key in use, known for the rest. An answer that ignored the key is not the
+     * outcome of earlier attempts, which may have run as well.
      */
     private static boolean outcomeIsUnknownAfter(RawResponse response, byte[] responseBody, boolean outcomeWasUnknown) {
         int status = response.getStatus();
         if (status == 429) {
             return outcomeWasUnknown;
         }
-        return status >= 500 || status < 400 || ErrorResponse.isIdempotencyKeyInUse(response, responseBody);
+        boolean unknown = status >= 500 || status < 400 || ErrorResponse.isIdempotencyKeyInUse(response, responseBody);
+        return unknown || (outcomeWasUnknown && keyWasIgnored(response));
     }
 
+    /**
+     * A 5xx that ignored the key is not retried: the write may have run, and a retry would run it again.
+     */
     private static boolean isRetryable(RawResponse response, byte[] responseBody) {
-        return response.getStatus() == 429 || response.getStatus() >= 500 || ErrorResponse.isIdempotencyKeyInUse(response, responseBody);
+        return response.getStatus() == 429
+                || (response.getStatus() >= 500 && !keyWasIgnored(response))
+                || ErrorResponse.isIdempotencyKeyInUse(response, responseBody);
+    }
+
+    private static boolean keyWasIgnored(RawResponse response) {
+        String status = response.getHeaders().getFirst(IDEMPOTENCY_KEY_STATUS_HEADER);
+        return status != null && status.trim().equalsIgnoreCase("ignored");
     }
 
     private boolean waitBeforeRetry(int retryCount, long retryAfterMillis, long deadline) {
