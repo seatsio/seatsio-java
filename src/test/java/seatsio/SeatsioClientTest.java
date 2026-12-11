@@ -43,6 +43,13 @@ public class SeatsioClientTest {
         return System.getenv().getOrDefault("CORE_V2_API_SECRET", "superSecretSystemApi");
     }
 
+    protected void useTestCompanyWithIdempotencyEnabled() {
+        TestCompany testCompany = createTestCompany("{\"idempotencyEnabled\": true}");
+        user = testCompany.admin;
+        workspace = testCompany.workspace;
+        client = seatsioClient(user.secretKey);
+    }
+
     protected String secretKeyOfCompanyWithPriceModifiersEnabled() {
         return createTestCompany("{\"priceModifiersEnabled\": true}").admin.secretKey;
     }

@@ -1,5 +1,6 @@
 package seatsio;
 
+import java.util.UUID;
 import seatsio.charts.Charts;
 import seatsio.eventLog.EventLog;
 import seatsio.events.Events;
@@ -29,8 +30,12 @@ public class SeatsioClient {
     public final TicketBuyers ticketBuyers;
 
     public SeatsioClient(String secretKey, String workspaceKey, String baseUrl) {
+        this(baseUrl, new UnirestWrapper(secretKey, workspaceKey));
+    }
+
+    private SeatsioClient(String baseUrl, UnirestWrapper unirest) {
         this.baseUrl = baseUrl;
-        this.unirest = new UnirestWrapper(secretKey, workspaceKey);
+        this.unirest = unirest;
         this.workspaces = new Workspaces(baseUrl, unirest);
         this.holdTokens = new HoldTokens(baseUrl, unirest);
         this.charts = new Charts(baseUrl, unirest);
@@ -54,6 +59,10 @@ public class SeatsioClient {
     public SeatsioClient maxRetries(int maxRetries) {
         unirest.maxRetries(maxRetries);
         return this;
+    }
+
+    public SeatsioClient withIdempotencyKey(UUID idempotencyKey) {
+        return new SeatsioClient(baseUrl, unirest.withIdempotencyKey(idempotencyKey));
     }
 
     public String getBaseUrl() {
