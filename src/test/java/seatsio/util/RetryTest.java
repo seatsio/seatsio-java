@@ -218,6 +218,17 @@ public class RetryTest {
 
     @ParameterizedTest
     @MethodSource("lostResponses")
+    public void theHttpLibraryDoesNotResendAReadByItself(MockResponse lost) {
+        server.enqueue(lost);
+        server.enqueue(json(200, "{}"));
+
+        assertThrows(SeatsioException.class, () -> wrapper().maxRetries(0).stringResponse(UnirestWrapper.get(url())));
+
+        assertThat(server.getRequestCount()).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @MethodSource("lostResponses")
     public void aLostResponseOnAReadIsRetried(MockResponse lost) {
         server.enqueue(lost);
         server.enqueue(json(200, "{\"ok\": true}"));
@@ -225,17 +236,19 @@ public class RetryTest {
         String response = wrapper().maxRetries(1).stringResponse(UnirestWrapper.get(url()));
 
         assertThat(response).isEqualTo("{\"ok\": true}");
+        assertThat(server.getRequestCount()).isEqualTo(2);
+        assertThat(clock.sleeps).hasSize(1);
     }
 
     @ParameterizedTest
     @MethodSource("lostResponses")
     public void aReadWhoseResponsesKeepGettingLostHasAKnownOutcome(MockResponse lost) {
-        for (int i = 0; i < 10; i++) {
-            server.enqueue(lost);
-        }
+        server.enqueue(lost);
+        server.enqueue(lost);
 
         SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().maxRetries(1).stringResponse(UnirestWrapper.get(url())));
 
+        assertThat(server.getRequestCount()).isEqualTo(2);
         assertThat(e.outcomeIsUnknown()).isFalse();
         assertThat(e.idempotencyKey).isNull();
     }

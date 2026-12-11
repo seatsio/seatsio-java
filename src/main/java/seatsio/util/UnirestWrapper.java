@@ -16,7 +16,8 @@ public class UnirestWrapper {
 
     private static final UnirestInstance unirest = new UnirestInstance(new Config()
             .socketTimeout(10000)
-            .concurrency(200, 200));
+            .concurrency(200, 200)
+            .automaticRetries(false));
 
     private static final UnirestInstance writes = new UnirestInstance(new Config()
             .socketTimeout(10000)
