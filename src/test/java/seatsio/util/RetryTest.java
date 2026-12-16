@@ -454,6 +454,46 @@ public class RetryTest {
     }
 
     @Test
+    public void rateLimitingBetweenServerErrorsDoesNotUseUpTheRetriesOfServerErrors() {
+        server.enqueue(executedServerError());
+        server.enqueue(json(429, "{}"));
+        server.enqueue(keyInUse());
+        server.enqueue(executedServerError());
+        server.enqueue(executedServerError());
+
+        assertThrows(SeatsioException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(server.getRequestCount()).isEqualTo(5);
+    }
+
+    @Test
+    public void aServerErrorAfterRateLimitingIsRetried() {
+        server.enqueue(json(429, "{}"));
+        server.enqueue(json(429, "{}"));
+        server.enqueue(json(429, "{}"));
+        server.enqueue(executedServerError());
+        server.enqueue(json(200, "{}"));
+
+        String response = wrapper().stringResponse(UnirestWrapper.post(url()).body("{}"));
+
+        assertThat(response).isEqualTo("{}");
+        assertThat(server.getRequestCount()).isEqualTo(5);
+    }
+
+    @Test
+    public void serverErrorsBeforeRateLimitingCountTowardsMaxRetries() {
+        server.enqueue(executedServerError());
+        server.enqueue(executedServerError());
+        for (int i = 0; i < 4; i++) {
+            server.enqueue(json(429, "{}"));
+        }
+
+        assertThrows(RateLimitExceededException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(server.getRequestCount()).isEqualTo(6);
+    }
+
+    @Test
     public void maxRetriesAboveTwoRaisesOnlyTheRetriesOfARateLimitedRequestOrAKeyInUse() {
         for (int i = 0; i < 3; i++) {
             server.enqueue(executedServerError());
