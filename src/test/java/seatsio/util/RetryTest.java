@@ -277,6 +277,28 @@ public class RetryTest {
         assertThat(e.outcomeIsUnknown()).isTrue();
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {401, 403, 407})
+    public void aServerErrorFollowedByAnAuthenticationErrorKeepsTheOutcomeUnknown(int status) {
+        server.enqueue(executedServerError());
+        server.enqueue(json(status, "{}"));
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(server.getRequestCount()).isEqualTo(2);
+        assertThat(e.outcomeIsUnknown()).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {401, 403, 407})
+    public void anAuthenticationErrorOnTheFirstAttemptHasAKnownOutcome(int status) {
+        server.enqueue(json(status, "{}"));
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(e.outcomeIsUnknown()).isFalse();
+    }
+
     @Test
     public void aServerErrorFollowedByAClientErrorHasAKnownOutcome() {
         server.enqueue(executedServerError());

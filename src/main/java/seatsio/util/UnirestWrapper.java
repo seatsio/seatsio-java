@@ -28,6 +28,7 @@ public class UnirestWrapper {
     public static final String IDEMPOTENCY_KEY_HEADER = "Idempotency-Key";
     private static final String IDEMPOTENCY_KEY_STATUS_HEADER = "Idempotency-Key-Status";
     private static final Set<HttpMethod> SAFE_METHODS = Set.of(HttpMethod.GET, HttpMethod.HEAD, HttpMethod.OPTIONS, HttpMethod.TRACE);
+    private static final Set<Integer> STATUSES_ANSWERED_BEFORE_THE_WRITE = Set.of(401, 403, 407);
     private static final long MAX_RETRY_AFTER_MILLIS = Duration.ofSeconds(30).toMillis();
     private static final Duration SERVER_KEY_LIFETIME = Duration.ofMinutes(10);
     private static final long RETRY_DEADLINE_MILLIS = SERVER_KEY_LIFETIME.dividedBy(2).toMillis();
@@ -99,7 +100,7 @@ public class UnirestWrapper {
 
     private static boolean outcomeIsUnknownAfter(RawResponse response, byte[] responseBody, boolean outcomeWasUnknown) {
         int status = response.getStatus();
-        if (status == 429) {
+        if (status == 429 || STATUSES_ANSWERED_BEFORE_THE_WRITE.contains(status)) {
             return outcomeWasUnknown;
         }
         boolean unknown = status >= 500 || status < 400 || ErrorResponse.isIdempotencyKeyInUse(response, responseBody);
