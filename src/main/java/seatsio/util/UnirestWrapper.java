@@ -114,7 +114,7 @@ public class UnirestWrapper {
             return outcomeWasUnknown;
         }
         boolean unknown = status >= 500 || status < 400 || ErrorResponse.isIdempotencyKeyInUse(response, responseBody);
-        return unknown || (outcomeWasUnknown && keyWasIgnored(response));
+        return unknown || (outcomeWasUnknown && !keyWasHandled(response));
     }
 
     private static boolean isRetryable(HttpRequest request, Throwable failure) {
@@ -140,8 +140,9 @@ public class UnirestWrapper {
         return keyStatusIs(response, "executed");
     }
 
-    private static boolean keyWasIgnored(RawResponse response) {
-        return keyStatusIs(response, "ignored");
+    private static boolean keyWasHandled(RawResponse response) {
+        String status = response.getHeaders().getFirst(IDEMPOTENCY_KEY_STATUS_HEADER);
+        return status != null && !status.isBlank() && !keyStatusIs(response, "ignored");
     }
 
     private static boolean keyStatusIs(RawResponse response, String expected) {

@@ -311,15 +311,34 @@ public class RetryTest {
         assertThat(e.outcomeIsUnknown()).isFalse();
     }
 
-    @Test
-    public void aServerErrorFollowedByAClientErrorHasAKnownOutcome() {
+    @ParameterizedTest
+    @MethodSource("clientErrorsFromAServerThatCheckedTheKey")
+    public void aServerErrorFollowedByAClientErrorFromAServerThatCheckedTheKeyHasAKnownOutcome(MockResponse clientError) {
         server.enqueue(executedServerError());
-        server.enqueue(json(400, "{\"errors\": [{\"code\": \"CHART_NOT_FOUND\", \"message\": \"not found\"}]}"));
+        server.enqueue(clientError);
 
         SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url()).body("{}")));
 
         assertThat(server.getRequestCount()).isEqualTo(2);
         assertThat(e.outcomeIsUnknown()).isFalse();
+    }
+
+    static Stream<MockResponse> clientErrorsFromAServerThatCheckedTheKey() {
+        return Stream.of(
+                keyStatus(json(400, "{\"errors\": [{\"code\": \"CHART_NOT_FOUND\", \"message\": \"not found\"}]}"), "executed"),
+                keyStatus(json(422, "{\"errors\": [{\"code\": \"IDEMPOTENCY_KEY_REUSED\", \"message\": \"reused\"}]}"), "reused"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {400, 404})
+    public void aServerErrorFollowedByAClientErrorWithoutAKeyStatusKeepsTheOutcomeUnknown(int status) {
+        server.enqueue(executedServerError());
+        server.enqueue(json(status, "{}"));
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(server.getRequestCount()).isEqualTo(2);
+        assertThat(e.outcomeIsUnknown()).isTrue();
     }
 
     @ParameterizedTest
