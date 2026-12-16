@@ -255,6 +255,18 @@ public class RetryTest {
     }
 
     @Test
+    public void aReadWhoseResponseTimesOutIsNotRetried() {
+        server.enqueue(timedOut());
+        server.enqueue(json(200, "{}"));
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(UnirestWrapper.get(url()).socketTimeout(200)));
+
+        assertThat(server.getRequestCount()).isEqualTo(1);
+        assertThat(clock.sleeps).isEmpty();
+        assertThat(e.getCause()).isInstanceOf(SocketTimeoutException.class);
+    }
+
+    @Test
     public void aServerErrorFollowedByARefusedConnectionKeepsTheOutcomeUnknown() {
         server.enqueue(executedServerError().newBuilder().setHeader("Connection", "close").build());
         clock.onSleep = server::close;

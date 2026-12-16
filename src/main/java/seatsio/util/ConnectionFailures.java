@@ -7,6 +7,7 @@ import javax.net.ssl.SSLHandshakeException;
 import java.io.IOException;
 import java.net.ConnectException;
 import java.net.NoRouteToHostException;
+import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 
 class ConnectionFailures {
@@ -24,12 +25,12 @@ class ConnectionFailures {
         return false;
     }
 
-    static boolean isRetryable(Throwable failure) {
+    static boolean retryableOnARead(Throwable failure) {
         if (neverSent(failure)) {
             return true;
         }
         for (Throwable t = failure; t != null; t = t.getCause()) {
-            if (t instanceof ClientProtocolException) {
+            if (t instanceof ClientProtocolException || t instanceof SocketTimeoutException) {
                 return false;
             }
             if (t instanceof IOException) {

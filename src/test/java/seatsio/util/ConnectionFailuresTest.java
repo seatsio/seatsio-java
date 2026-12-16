@@ -25,6 +25,7 @@ public class ConnectionFailuresTest {
         return Stream.of(
                 new ConnectException("Connection refused"),
                 new ConnectTimeoutException("connect timed out"),
+                connectTimeoutCausedByASocketTimeout(),
                 new UnknownHostException("api.seatsio.net"),
                 new NoRouteToHostException("No route to host"),
                 new SSLHandshakeException("handshake failed")
@@ -33,7 +34,6 @@ public class ConnectionFailuresTest {
 
     static Stream<IOException> lostResponses() {
         return Stream.of(
-                new SocketTimeoutException("Read timed out"),
                 new SocketException("Connection reset"),
                 new NoHttpResponseException("The target server failed to respond"),
                 new IOException("The response body could not be read in full")
@@ -46,16 +46,24 @@ public class ConnectionFailuresTest {
         UnirestException failure = new UnirestException(cause);
 
         assertThat(ConnectionFailures.neverSent(failure)).isTrue();
-        assertThat(ConnectionFailures.isRetryable(failure)).isTrue();
+        assertThat(ConnectionFailures.retryableOnARead(failure)).isTrue();
     }
 
     @ParameterizedTest
     @MethodSource("lostResponses")
-    public void aLostResponseIsRetryableButMayHaveBeenSent(IOException cause) {
+    public void aLostResponseIsRetryableOnAReadButMayHaveBeenSent(IOException cause) {
         UnirestException failure = new UnirestException(cause);
 
         assertThat(ConnectionFailures.neverSent(failure)).isFalse();
-        assertThat(ConnectionFailures.isRetryable(failure)).isTrue();
+        assertThat(ConnectionFailures.retryableOnARead(failure)).isTrue();
+    }
+
+    @Test
+    public void aReadTimeoutIsNotRetryable() {
+        UnirestException failure = new UnirestException(new SocketTimeoutException("Read timed out"));
+
+        assertThat(ConnectionFailures.neverSent(failure)).isFalse();
+        assertThat(ConnectionFailures.retryableOnARead(failure)).isFalse();
     }
 
     @Test
@@ -63,6 +71,12 @@ public class ConnectionFailuresTest {
         UnirestException failure = new UnirestException(new ClientProtocolException("URI does not specify a valid host name"));
 
         assertThat(ConnectionFailures.neverSent(failure)).isFalse();
-        assertThat(ConnectionFailures.isRetryable(failure)).isFalse();
+        assertThat(ConnectionFailures.retryableOnARead(failure)).isFalse();
+    }
+
+    private static IOException connectTimeoutCausedByASocketTimeout() {
+        ConnectTimeoutException connectTimeout = new ConnectTimeoutException("Connect to api.seatsio.net:443 failed: connect timed out");
+        connectTimeout.initCause(new SocketTimeoutException("connect timed out"));
+        return connectTimeout;
     }
 }

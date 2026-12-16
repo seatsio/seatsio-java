@@ -108,7 +108,7 @@ public class UnirestWrapper {
     }
 
     private static boolean isRetryable(HttpRequest request, Throwable failure) {
-        return isWrite(request) ? ConnectionFailures.neverSent(failure) : ConnectionFailures.isRetryable(failure);
+        return isWrite(request) ? ConnectionFailures.neverSent(failure) : ConnectionFailures.retryableOnARead(failure);
     }
 
     private static boolean isRetryable(HttpRequest request, RawResponse response, byte[] responseBody) {
