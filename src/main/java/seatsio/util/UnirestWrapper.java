@@ -85,7 +85,7 @@ public class UnirestWrapper {
             }
             if (failure != null) {
                 outcomeIsUnknown = outcomeIsUnknown || !ConnectionFailures.neverSent(failure);
-                if (!ConnectionFailures.isRetryable(failure) || !waitBeforeRetry(retryCount, 0, deadline)) {
+                if (!isRetryable(request, failure) || !waitBeforeRetry(retryCount, 0, deadline)) {
                     throw new SeatsioException(failure, request, outcomeIsUnknown);
                 }
             } else {
@@ -104,6 +104,10 @@ public class UnirestWrapper {
         }
         boolean unknown = status >= 500 || status < 400 || ErrorResponse.isIdempotencyKeyInUse(response, responseBody);
         return unknown || (outcomeWasUnknown && keyWasIgnored(response));
+    }
+
+    private static boolean isRetryable(HttpRequest request, Throwable failure) {
+        return isWrite(request) ? ConnectionFailures.neverSent(failure) : ConnectionFailures.isRetryable(failure);
     }
 
     private static boolean isRetryable(HttpRequest request, RawResponse response, byte[] responseBody) {

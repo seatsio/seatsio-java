@@ -182,25 +182,14 @@ public class RetryTest {
 
     @ParameterizedTest
     @MethodSource("lostResponses")
-    public void aLostResponseOnAWriteIsRetriedWithTheSameKey(MockResponse lost) throws InterruptedException {
+    public void aLostResponseOnAWriteIsNotRetriedAndItsOutcomeIsUnknown(MockResponse lost) {
         server.enqueue(lost);
         server.enqueue(json(200, "{}"));
 
-        wrapper().stringResponse(UnirestWrapper.post(url()).body("{}"));
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url()).body("{}")));
 
-        assertThat(sentKey()).isNotNull().isEqualTo(sentKey());
-    }
-
-    @ParameterizedTest
-    @MethodSource("lostResponses")
-    public void aWriteWhoseResponsesKeepGettingLostHasAnUnknownOutcome(MockResponse lost) {
-        for (int i = 0; i < 3; i++) {
-            server.enqueue(lost);
-        }
-
-        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().maxRetries(2).stringResponse(UnirestWrapper.post(url()).body("{}")));
-
-        assertThat(server.getRequestCount()).isEqualTo(3);
+        assertThat(server.getRequestCount()).isEqualTo(1);
+        assertThat(clock.sleeps).isEmpty();
         assertThat(e.outcomeIsUnknown()).isTrue();
         assertThat(e.idempotencyKey).isNotNull();
     }
@@ -254,31 +243,20 @@ public class RetryTest {
     }
 
     @Test
-    public void aWriteWhoseResponseTimesOutIsRetriedWithTheSameKey() throws InterruptedException {
+    public void aWriteWhoseResponseTimesOutIsNotRetriedAndItsOutcomeIsUnknown() {
         server.enqueue(timedOut());
         server.enqueue(json(200, "{}"));
 
-        wrapper().stringResponse(UnirestWrapper.post(url()).body("{}").socketTimeout(200));
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url()).body("{}").socketTimeout(200)));
 
-        assertThat(sentKey()).isNotNull().isEqualTo(sentKey());
-    }
-
-    @Test
-    public void aWriteWhoseResponsesKeepTimingOutHasAnUnknownOutcome() {
-        for (int i = 0; i < 2; i++) {
-            server.enqueue(timedOut());
-        }
-
-        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().maxRetries(1).stringResponse(UnirestWrapper.post(url()).body("{}").socketTimeout(200)));
-
-        assertThat(server.getRequestCount()).isEqualTo(2);
+        assertThat(server.getRequestCount()).isEqualTo(1);
         assertThat(e.outcomeIsUnknown()).isTrue();
         assertThat(e.getCause()).isInstanceOf(SocketTimeoutException.class);
     }
 
     @Test
     public void aServerErrorFollowedByARefusedConnectionKeepsTheOutcomeUnknown() {
-        server.enqueue(executedServerError());
+        server.enqueue(executedServerError().newBuilder().setHeader("Connection", "close").build());
         clock.onSleep = server::close;
 
         SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().maxRetries(2).stringResponse(UnirestWrapper.post(url()).body("{}")));
@@ -288,10 +266,9 @@ public class RetryTest {
         assertThat(e.outcomeIsUnknown()).isTrue();
     }
 
-    @ParameterizedTest
-    @MethodSource("lostResponses")
-    public void aLostResponseFollowedByRateLimitingKeepsTheOutcomeUnknown(MockResponse lost) {
-        server.enqueue(lost);
+    @Test
+    public void aServerErrorFollowedByRateLimitingKeepsTheOutcomeUnknown() {
+        server.enqueue(executedServerError());
         server.enqueue(json(429, "{}").newBuilder().setHeader("Retry-After", "60").build());
 
         SeatsioException e = assertThrows(RateLimitExceededException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url()).body("{}")));
@@ -366,10 +343,9 @@ public class RetryTest {
         assertThat(server.getRequestCount()).isEqualTo(2);
     }
 
-    @ParameterizedTest
-    @MethodSource("lostResponses")
-    public void aLostResponseFollowedByAClientErrorThatIgnoredTheKeyKeepsTheOutcomeUnknown(MockResponse lost) {
-        server.enqueue(lost);
+    @Test
+    public void aServerErrorFollowedByAClientErrorThatIgnoredTheKeyKeepsTheOutcomeUnknown() {
+        server.enqueue(executedServerError());
         server.enqueue(keyStatus(json(400, "{\"errors\": [{\"code\": \"OBJECT_ALREADY_BOOKED\", \"message\": \"booked\"}]}"), "ignored"));
 
         SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url()).body("{}")));
@@ -418,7 +394,7 @@ public class RetryTest {
     }
 
     static Stream<MockResponse> retryableResponses() {
-        return Stream.concat(Stream.of(executedServerError(), keyInUse(), json(429, "{}")), lostResponses());
+        return Stream.of(executedServerError(), keyInUse(), json(429, "{}"));
     }
 
     @Test

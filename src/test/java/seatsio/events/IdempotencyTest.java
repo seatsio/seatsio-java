@@ -10,6 +10,8 @@ import mockwebserver3.MockWebServer;
 import mockwebserver3.RecordedRequest;
 import mockwebserver3.SocketEffect;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import seatsio.SeatsioClient;
 import seatsio.SeatsioClientTest;
 import seatsio.SeatsioException;
@@ -72,21 +74,24 @@ public class IdempotencyTest extends SeatsioClientTest {
         assertThat(e.idempotencyKey.version()).isEqualTo(4);
     }
 
-    @Test
-    public void aLostResponseIsRetriedAutomaticallyAndCreatesOneEvent() throws Exception {
-        useTestCompanyWithIdempotencyEnabled();
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    public void aLostResponseIsNotRetriedAndHasAnUnknownOutcome(boolean idempotencyEnabled) throws Exception {
+        if (idempotencyEnabled) {
+            useTestCompanyWithIdempotencyEnabled();
+        }
         String chartKey = createTestChart();
         try (MockWebServer proxy = new MockWebServer()) {
-            proxy.setDispatcher(forwardingButDroppingTheResponseOfRequest(2));
+            proxy.setDispatcher(forwardingButDroppingTheResponseOfRequest(1));
             proxy.start();
             String proxyUrl = proxy.url("/").toString();
             SeatsioClient clientViaProxy = new SeatsioClient(user.secretKey, null, proxyUrl.substring(0, proxyUrl.length() - 1));
 
-            Event first = clientViaProxy.events.create(chartKey);
-            Event second = clientViaProxy.events.create(chartKey);
+            SeatsioException e = assertThrows(SeatsioException.class, () -> clientViaProxy.events.create(chartKey));
 
-            assertThat(proxy.getRequestCount()).isEqualTo(3);
-            assertThat(client.events.listAll()).extracting(Event::id).containsExactlyInAnyOrder(first.id(), second.id());
+            assertThat(e.outcomeIsUnknown()).isTrue();
+            assertThat(proxy.getRequestCount()).isEqualTo(1);
+            assertThat(client.events.listAll()).hasSize(1);
         }
     }
 
