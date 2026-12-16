@@ -266,15 +266,15 @@ Other errors are not retried. A redirect on a write is not followed: it results 
 
 The wait between retries grows exponentially and is randomized (jitter), so that concurrent clients don't retry in lockstep. When the response has a `Retry-After` header in seconds, the client waits at least that long. If `Retry-After` is more than 30 seconds (for example, when a daily limit was reached), the client doesn't wait and throws the exception for that response right away.
 
-By default the client retries 5 times before giving up. It doesn't start a retry more than 5 minutes after the first attempt. It stops retrying when its thread is interrupted, and keeps the interrupt flag set. When it gives up, it throws the exception for the last attempt, with the I/O exception as its cause when no response arrived: a `RateLimitExceededException` (a subclass of `SeatsioException`) for a `429`, a `SeatsioException` otherwise.
+By default the client retries a `429` or an `IDEMPOTENCY_KEY_IN_USE` up to 5 times, and any other failure up to 2 times, before giving up. The count covers every retry of the call, so a call that already retried twice doesn't retry a `5xx` again. It doesn't start a retry more than 5 minutes after the first attempt. It stops retrying when its thread is interrupted, and keeps the interrupt flag set. When it gives up, it throws the exception for the last attempt, with the I/O exception as its cause when no response arrived: a `RateLimitExceededException` (a subclass of `SeatsioException`) for a `429`, a `SeatsioException` otherwise.
 
-To change the maximum number of retries, create the `SeatsioClient` as follows:
+To change the maximum number of retries of a `429` or an `IDEMPOTENCY_KEY_IN_USE`, create the `SeatsioClient` as follows:
 
 ```java
 SeatsioClient client = new SeatsioClient(Region.EU, <WORKSPACE SECRET KEY>).maxRetries(3);
 ```
 
-Passing in 0 disables automatic retries completely.
+Other failures are retried at most 2 times, or fewer when `maxRetries` is lower. Passing in 0 disables automatic retries completely.
 
 ### Unknown outcome
 

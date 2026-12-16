@@ -405,7 +405,7 @@ public class RetryTest {
             public MockResponse dispatch(RecordedRequest request) {
                 attemptStarts.add(clock.now);
                 clock.now += 60_000;
-                return executedServerError();
+                return keyInUse();
             }
         });
 
@@ -413,6 +413,66 @@ public class RetryTest {
 
         assertThat(attemptStarts).hasSize(5).allSatisfy(start -> assertThat(start).isLessThanOrEqualTo(300_000L));
         assertThat(e.outcomeIsUnknown()).isTrue();
+    }
+
+    @ParameterizedTest
+    @MethodSource("busyResponses")
+    public void aRateLimitedRequestOrAKeyInUseIsRetriedFiveTimesByDefault(MockResponse reply) {
+        for (int i = 0; i < 6; i++) {
+            server.enqueue(reply);
+        }
+
+        assertThrows(SeatsioException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(server.getRequestCount()).isEqualTo(6);
+    }
+
+    static Stream<MockResponse> busyResponses() {
+        return Stream.of(keyInUse(), json(429, "{}"));
+    }
+
+    @Test
+    public void aServerErrorIsRetriedTwiceByDefault() {
+        for (int i = 0; i < 3; i++) {
+            server.enqueue(executedServerError());
+        }
+
+        assertThrows(SeatsioException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(server.getRequestCount()).isEqualTo(3);
+    }
+
+    @Test
+    public void aLostResponseOnAReadIsRetriedTwiceByDefault() {
+        for (int i = 0; i < 3; i++) {
+            server.enqueue(new MockResponse.Builder().onResponseStart(SocketEffect.ShutdownConnection.INSTANCE).build());
+        }
+
+        assertThrows(SeatsioException.class, () -> wrapper().stringResponse(UnirestWrapper.get(url())));
+
+        assertThat(server.getRequestCount()).isEqualTo(3);
+    }
+
+    @Test
+    public void maxRetriesAboveTwoRaisesOnlyTheRetriesOfARateLimitedRequestOrAKeyInUse() {
+        for (int i = 0; i < 3; i++) {
+            server.enqueue(executedServerError());
+        }
+
+        assertThrows(SeatsioException.class, () -> wrapper().maxRetries(4).stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(server.getRequestCount()).isEqualTo(3);
+    }
+
+    @Test
+    public void maxRetriesBelowTwoAlsoLowersTheRetriesOfOtherFailures() {
+        for (int i = 0; i < 2; i++) {
+            server.enqueue(executedServerError());
+        }
+
+        assertThrows(SeatsioException.class, () -> wrapper().maxRetries(1).stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(server.getRequestCount()).isEqualTo(2);
     }
 
     @ParameterizedTest
