@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static seatsio.MockResponses.json;
 import static seatsio.MockResponses.keyInUse;
 import static seatsio.MockResponses.rateLimited;
-import static seatsio.MockResponses.serverError;
+import static seatsio.MockResponses.executedServerError;
 import static seatsio.MockResponses.withRetryAfter;
 
 public class RetryBackoffTest {
@@ -164,10 +164,10 @@ public class RetryBackoffTest {
     }
 
     static Stream<MockResponse> retryableResponses() {
-        return Stream.of(rateLimited(), serverError(), keyInUse());
+        return Stream.of(rateLimited(), executedServerError(), keyInUse());
     }
 
     static Stream<MockResponse> serverErrorAndKeyInUse() {
-        return Stream.of(serverError(), keyInUse());
+        return Stream.of(executedServerError(), keyInUse());
     }
 }

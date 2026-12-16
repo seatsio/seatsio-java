@@ -12,6 +12,10 @@ public class MockResponses {
         return json(500, "{\"errors\": [{\"code\": \"INTERNAL_ERROR\", \"message\": \"oops\"}]}");
     }
 
+    public static MockResponse executedServerError() {
+        return serverError().newBuilder().setHeader("Idempotency-Key-Status", "executed").build();
+    }
+
     public static MockResponse keyInUse() {
         return json(409, "{\"errors\": [{\"code\": \"IDEMPOTENCY_KEY_IN_USE\", \"message\": \"in use\"}]}");
     }

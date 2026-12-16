@@ -90,7 +90,7 @@ public class UnirestWrapper {
                 }
             } else {
                 outcomeIsUnknown = outcomeIsUnknownAfter(response.get(), responseBody.get(), outcomeIsUnknown);
-                if (!isRetryable(response.get(), responseBody.get()) || !waitBeforeRetry(retryCount, retryAfterMillis(response.get()), deadline)) {
+                if (!isRetryable(request, response.get(), responseBody.get()) || !waitBeforeRetry(retryCount, retryAfterMillis(response.get()), deadline)) {
                     return processResponse(request, response.get(), responseBody.get(), outcomeIsUnknown);
                 }
             }
@@ -106,15 +106,24 @@ public class UnirestWrapper {
         return unknown || (outcomeWasUnknown && keyWasIgnored(response));
     }
 
-    private static boolean isRetryable(RawResponse response, byte[] responseBody) {
-        return response.getStatus() == 429
-                || (response.getStatus() >= 500 && !keyWasIgnored(response))
-                || ErrorResponse.isIdempotencyKeyInUse(response, responseBody);
+    private static boolean isRetryable(HttpRequest request, RawResponse response, byte[] responseBody) {
+        if (response.getStatus() == 429 || ErrorResponse.isIdempotencyKeyInUse(response, responseBody)) {
+            return true;
+        }
+        return response.getStatus() >= 500 && (!isWrite(request) || keyWasHonoured(response));
+    }
+
+    private static boolean keyWasHonoured(RawResponse response) {
+        return keyStatusIs(response, "executed");
     }
 
     private static boolean keyWasIgnored(RawResponse response) {
+        return keyStatusIs(response, "ignored");
+    }
+
+    private static boolean keyStatusIs(RawResponse response, String expected) {
         String status = response.getHeaders().getFirst(IDEMPOTENCY_KEY_STATUS_HEADER);
-        return status != null && status.trim().equalsIgnoreCase("ignored");
+        return status != null && status.trim().equalsIgnoreCase(expected);
     }
 
     private boolean waitBeforeRetry(int retryCount, long retryAfterMillis, long deadline) {

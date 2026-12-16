@@ -26,6 +26,7 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static seatsio.MockResponses.executedServerError;
 import static seatsio.MockResponses.json;
 import static seatsio.MockResponses.keyInUse;
 import static seatsio.MockResponses.serverError;
@@ -48,8 +49,8 @@ public class RetryTest {
     }
 
     @Test
-    public void aServerErrorOnAWriteIsRetriedWithTheSameKey() throws InterruptedException {
-        server.enqueue(serverError());
+    public void aServerErrorOnAWriteThatHonouredTheKeyIsRetriedWithTheSameKey() throws InterruptedException {
+        server.enqueue(executedServerError());
         server.enqueue(json(200, "{\"ok\": true}"));
 
         String response = wrapper().stringResponse(UnirestWrapper.post(url()).body("{}"));
@@ -61,7 +62,7 @@ public class RetryTest {
     @Test
     public void aWriteThatKeepsGettingServerErrorsHasAnUnknownOutcome() throws InterruptedException {
         for (int i = 0; i < 3; i++) {
-            server.enqueue(serverError());
+            server.enqueue(executedServerError());
         }
 
         SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().maxRetries(2).stringResponse(UnirestWrapper.post(url()).body("{}")));
@@ -277,7 +278,7 @@ public class RetryTest {
 
     @Test
     public void aServerErrorFollowedByARefusedConnectionKeepsTheOutcomeUnknown() {
-        server.enqueue(serverError());
+        server.enqueue(executedServerError());
         clock.onSleep = server::close;
 
         SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().maxRetries(2).stringResponse(UnirestWrapper.post(url()).body("{}")));
@@ -301,13 +302,46 @@ public class RetryTest {
 
     @Test
     public void aServerErrorFollowedByAClientErrorHasAKnownOutcome() {
-        server.enqueue(serverError());
+        server.enqueue(executedServerError());
         server.enqueue(json(400, "{\"errors\": [{\"code\": \"CHART_NOT_FOUND\", \"message\": \"not found\"}]}"));
 
         SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url()).body("{}")));
 
         assertThat(server.getRequestCount()).isEqualTo(2);
         assertThat(e.outcomeIsUnknown()).isFalse();
+    }
+
+    @ParameterizedTest
+    @MethodSource("serverErrorsThatDoNotSayTheKeyWasHonoured")
+    public void aServerErrorOnAWriteThatDoesNotSayTheKeyWasHonouredIsNotRetriedAndItsOutcomeIsUnknown(MockResponse reply) {
+        server.enqueue(reply);
+        server.enqueue(json(200, "{}"));
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(server.getRequestCount()).isEqualTo(1);
+        assertThat(clock.sleeps).isEmpty();
+        assertThat(e.outcomeIsUnknown()).isTrue();
+    }
+
+    static Stream<MockResponse> serverErrorsThatDoNotSayTheKeyWasHonoured() {
+        return Stream.of(
+                serverError(),
+                keyStatus(serverError(), "replayed"),
+                new MockResponse.Builder().code(502).body("Bad Gateway").build(),
+                new MockResponse.Builder().code(504).body("Gateway Timeout").build()
+        );
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"executed", " Executed "})
+    public void aServerErrorOnAWriteIsRetriedWhenTheHeaderSaysTheKeyWasHonoured(String status) {
+        server.enqueue(keyStatus(serverError(), status));
+        server.enqueue(json(200, "{}"));
+
+        wrapper().stringResponse(UnirestWrapper.post(url()).body("{}"));
+
+        assertThat(server.getRequestCount()).isEqualTo(2);
     }
 
     @ParameterizedTest
@@ -320,16 +354,6 @@ public class RetryTest {
 
         assertThat(server.getRequestCount()).isEqualTo(1);
         assertThat(e.outcomeIsUnknown()).isTrue();
-    }
-
-    @Test
-    public void aServerErrorThatHonoredTheKeyIsRetried() {
-        server.enqueue(keyStatus(serverError(), "executed"));
-        server.enqueue(json(200, "{}"));
-
-        wrapper().stringResponse(UnirestWrapper.post(url()).body("{}"));
-
-        assertThat(server.getRequestCount()).isEqualTo(2);
     }
 
     @Test
@@ -371,7 +395,7 @@ public class RetryTest {
             public MockResponse dispatch(RecordedRequest request) {
                 attemptStarts.add(clock.now);
                 clock.now += 60_000;
-                return serverError();
+                return executedServerError();
             }
         });
 
@@ -394,7 +418,7 @@ public class RetryTest {
     }
 
     static Stream<MockResponse> retryableResponses() {
-        return Stream.concat(Stream.of(serverError(), keyInUse(), json(429, "{}")), lostResponses());
+        return Stream.concat(Stream.of(executedServerError(), keyInUse(), json(429, "{}")), lostResponses());
     }
 
     @Test
