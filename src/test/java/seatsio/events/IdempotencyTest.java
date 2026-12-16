@@ -2,6 +2,7 @@ package seatsio.events;
 
 import kong.unirest.HttpRequestWithBody;
 import kong.unirest.HttpResponse;
+import kong.unirest.JsonNode;
 import kong.unirest.Unirest;
 import mockwebserver3.Dispatcher;
 import mockwebserver3.MockResponse;
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import seatsio.SeatsioClient;
 import seatsio.SeatsioClientTest;
 import seatsio.SeatsioException;
+import seatsio.util.UnirestWrapper;
 
 import java.util.List;
 import java.util.UUID;
@@ -26,25 +28,27 @@ public class IdempotencyTest extends SeatsioClientTest {
     public void sameKeyReplaysTheResponse() {
         useTestCompanyWithIdempotencyEnabled();
         String chartKey = createTestChart();
-        SeatsioClient clientWithKey = client.withIdempotencyKey(UUID.randomUUID());
+        UUID key = UUID.randomUUID();
 
-        Event first = clientWithKey.events.create(chartKey);
-        Event second = clientWithKey.events.create(chartKey);
+        HttpResponse<JsonNode> first = createEvent("{\"chartKey\": \"" + chartKey + "\"}", key);
+        HttpResponse<JsonNode> second = createEvent("{\"chartKey\": \"" + chartKey + "\"}", key);
 
-        assertThat(second.id()).isEqualTo(first.id());
-        assertThat(second.key()).isEqualTo(first.key());
+        assertThat(second.getBody().getObject().getLong("id")).isEqualTo(first.getBody().getObject().getLong("id"));
+        assertThat(second.getBody().getObject().getString("key")).isEqualTo(first.getBody().getObject().getString("key"));
+        assertThat(first.getHeaders().getFirst("Idempotency-Key-Status")).isEqualTo("executed");
+        assertThat(second.getHeaders().getFirst("Idempotency-Key-Status")).isEqualTo("replayed");
     }
 
     @Test
     public void sameKeyWithADifferentRequestIsRejected() {
         useTestCompanyWithIdempotencyEnabled();
         String chartKey = createTestChart();
-        SeatsioClient clientWithKey = client.withIdempotencyKey(UUID.randomUUID());
-        clientWithKey.events.create(chartKey);
+        UUID key = UUID.randomUUID();
+        createEvent("{\"chartKey\": \"" + chartKey + "\"}", key);
 
-        SeatsioException e = assertThrows(SeatsioException.class, () -> clientWithKey.events.create(chartKey, new CreateEventParams().withKey("anotherEvent")));
+        HttpResponse<JsonNode> reused = createEvent("{\"chartKey\": \"" + chartKey + "\", \"eventKey\": \"anotherEvent\"}", key);
 
-        assertThat(e.errors.get(0).getCode()).isEqualTo("IDEMPOTENCY_KEY_REUSED");
+        assertThat(reused.getBody().getObject().getJSONArray("errors").getJSONObject(0).getString("code")).isEqualTo("IDEMPOTENCY_KEY_REUSED");
     }
 
     @Test
@@ -52,20 +56,11 @@ public class IdempotencyTest extends SeatsioClientTest {
         String chartKey = createTestChart();
         UUID key = UUID.randomUUID();
 
-        Event first = client.withIdempotencyKey(key).events.create(chartKey);
-        Event second = client.withIdempotencyKey(key).events.create(chartKey);
+        HttpResponse<JsonNode> first = createEvent("{\"chartKey\": \"" + chartKey + "\"}", key);
+        HttpResponse<JsonNode> second = createEvent("{\"chartKey\": \"" + chartKey + "\"}", key);
 
-        assertThat(second.id()).isNotEqualTo(first.id());
-    }
-
-    @Test
-    public void suppliedKeyIsAvailableOnAFailedRequest() {
-        useTestCompanyWithIdempotencyEnabled();
-        UUID key = UUID.randomUUID();
-
-        SeatsioException e = assertThrows(SeatsioException.class, () -> client.withIdempotencyKey(key).events.create("unknownChart"));
-
-        assertThat(e.idempotencyKey).isEqualTo(key);
+        assertThat(second.getBody().getObject().getLong("id")).isNotEqualTo(first.getBody().getObject().getLong("id"));
+        assertThat(first.getHeaders().getFirst("Idempotency-Key-Status")).isEqualTo("ignored");
     }
 
     @Test
@@ -95,26 +90,6 @@ public class IdempotencyTest extends SeatsioClientTest {
         }
     }
 
-    @Test
-    public void retryingALostResponseByHandWithTheSameKeyCreatesOneEvent() throws Exception {
-        useTestCompanyWithIdempotencyEnabled();
-        String chartKey = createTestChart();
-        try (MockWebServer proxy = new MockWebServer()) {
-            proxy.setDispatcher(forwardingButDroppingTheResponseOfRequest(2));
-            proxy.start();
-            String proxyUrl = proxy.url("/").toString();
-            SeatsioClient clientViaProxy = new SeatsioClient(user.secretKey, null, proxyUrl.substring(0, proxyUrl.length() - 1)).maxRetries(0);
-
-            Event first = clientViaProxy.events.create(chartKey);
-            SeatsioException e = assertThrows(SeatsioException.class, () -> clientViaProxy.events.create(chartKey));
-            assertThat(e.outcomeIsUnknown()).isTrue();
-            Event retried = client.withIdempotencyKey(e.idempotencyKey).events.create(chartKey);
-
-            assertThat(proxy.getRequestCount()).isEqualTo(2);
-            assertThat(client.events.listAll()).extracting(Event::id).containsExactlyInAnyOrder(first.id(), retried.id());
-        }
-    }
-
     private static Dispatcher forwardingButDroppingTheResponseOfRequest(int requestToDrop) {
         AtomicInteger requests = new AtomicInteger();
         return new Dispatcher() {
@@ -134,6 +109,15 @@ public class IdempotencyTest extends SeatsioClientTest {
                 return reply.build();
             }
         };
+    }
+
+    private HttpResponse<JsonNode> createEvent(String body, UUID key) {
+        return Unirest.post(apiUrl() + "/events")
+                .basicAuth(user.secretKey, "")
+                .header("Content-Type", "application/json")
+                .header(UnirestWrapper.IDEMPOTENCY_KEY_HEADER, key.toString())
+                .body(body)
+                .asJson();
     }
 
     private static HttpResponse<String> forward(RecordedRequest request) {

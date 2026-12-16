@@ -20,7 +20,6 @@ import java.net.ConnectException;
 import java.net.ServerSocket;
 import java.net.SocketTimeoutException;
 import java.util.List;
-import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
@@ -362,17 +361,6 @@ public class RetryTest {
         SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url()).body("{}")));
 
         assertThat(e.outcomeIsUnknown()).isFalse();
-    }
-
-    @Test
-    public void aWrapperWithAnIdempotencyKeyKeepsMaxRetries() {
-        server.enqueue(serverError());
-        server.enqueue(json(200, "{}"));
-        UnirestWrapper keyed = wrapper().maxRetries(0).withIdempotencyKey(UUID.randomUUID());
-
-        assertThrows(SeatsioException.class, () -> keyed.stringResponse(UnirestWrapper.post(url()).body("{}")));
-
-        assertThat(server.getRequestCount()).isEqualTo(1);
     }
 
     @Test

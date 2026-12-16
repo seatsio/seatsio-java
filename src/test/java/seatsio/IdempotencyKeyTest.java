@@ -8,8 +8,6 @@ import mockwebserver3.MockWebServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.junit.jupiter.params.provider.NullSource;
-import org.junit.jupiter.params.provider.ValueSource;
 import seatsio.util.UnirestWrapper;
 
 import java.util.UUID;
@@ -75,23 +73,6 @@ public class IdempotencyKeyTest {
         } catch (SeatsioException e) {
             assertThat(e.idempotencyKey.version()).isEqualTo(4);
         }
-    }
-
-    @Test
-    public void everyClientMadeWithASuppliedKeySendsIt() {
-        UUID key = UUID.randomUUID();
-        UnirestWrapper wrapper = new UnirestWrapper("secretKey", null);
-
-        assertThat(sentIdempotencyKey(wrapper.withIdempotencyKey(key).stringResponse(post(httpbinUrl("/anything")).body("{}")))).isEqualTo(key.toString());
-        assertThat(sentIdempotencyKey(wrapper.withIdempotencyKey(key).stringResponse(post(httpbinUrl("/anything")).body("{}")))).isEqualTo(key.toString());
-    }
-
-    @ParameterizedTest
-    @NullSource
-    @ValueSource(strings = {"f81d4fae-7dec-11d0-a765-00a0c91e6bf6", "00000000-0000-0000-0000-000000000000", "550e8400-e29b-41d4-c716-446655440000"})
-    public void suppliedKeyMustBeAV4Uuid(String key) {
-        UUID uuid = key == null ? null : UUID.fromString(key);
-        assertThrows(IllegalArgumentException.class, () -> new SeatsioClient("secretKey", null, "http://localhost:1").withIdempotencyKey(uuid));
     }
 
     @Test

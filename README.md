@@ -242,7 +242,7 @@ This exception contains a message string describing what went wrong, and also th
 - `errors`: a list of errors that the server returned. In most cases, this array will contain only one element, an instance of ApiError, containing an error code and a message.
 - `requestId`: the identifier of the request you made. Please mention this to us when you have questions, as it will make debugging easier.
 - `idempotencyKey`: the `Idempotency-Key` (a `UUID`) sent with a write (see [Idempotency](#idempotency)), or `null` for other requests.
-- `outcomeIsUnknown()`: `true` when a write may or may not have been executed: an attempt's response was lost, or the server answered with a `5xx`, a redirect or `IDEMPOTENCY_KEY_IN_USE`, and no later retry got a definite answer from a server that honoured the key. See [Retrying by hand](#retrying-by-hand).
+- `outcomeIsUnknown()`: `true` when a write may or may not have been executed: an attempt's response was lost, or the server answered with a `5xx`, a redirect or `IDEMPOTENCY_KEY_IN_USE`, and no later retry got a definite answer from a server that honoured the key. See [Unknown outcome](#unknown-outcome).
 
 If the server returns an error response without an error code (for example, an empty `errors` array), `errors` is what the server sent (an empty list, or `null` when the response has none), `requestId` is still set if the response contains one, and the message contains the HTTP status and the response body. If the response body is not a JSON object, `errors` and `requestId` are `null`.
 
@@ -274,25 +274,9 @@ SeatsioClient client = new SeatsioClient(Region.EU, <WORKSPACE SECRET KEY>).maxR
 
 Passing in 0 disables automatic retries completely.
 
-### Retrying by hand
+### Unknown outcome
 
-If the retries ran out and `e.outcomeIsUnknown()` is `true`, the write may or may not have been executed. You can send it again with the same key, and the server will execute it at most once:
-
-```java
-try {
-    client.events.create(chartKey);
-} catch (SeatsioException e) {
-    if (e.outcomeIsUnknown()) {
-        client.withIdempotencyKey(e.idempotencyKey).maxRetries(0).events.create(chartKey);
-    }
-}
-```
-
-- Retry within 5 minutes of the original call, and with `maxRetries(0)`: otherwise the retry runs its own retries for up to 5 more minutes. After 10 minutes the server has forgotten the key, and a retry executes the operation again. If the exception comes more than 5 minutes after the original call, don't retry.
-- Use a key for one operation only, and send the same request with it. A different request with the same key is rejected with a `422`.
-- Don't send the same key from two threads at once.
-
-You can also supply your own key with `withIdempotencyKey(UUID)`. It must be a v4 UUID (`UUID.randomUUID()` gives you one), otherwise `withIdempotencyKey()` throws an `IllegalArgumentException`.
+If the retries ran out and `e.outcomeIsUnknown()` is `true`, the write may or may not have been executed. Check whether it was (for example, look the event up) before you call it again: a new call gets a new key, so the server executes it again.
 
 ## Multi-threading
 

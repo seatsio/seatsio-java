@@ -35,7 +35,6 @@ public class UnirestWrapper {
     private int maxRetries = 5;
     private final String secretKey;
     private final String workspaceKey;
-    private final UUID idempotencyKey;
     private final RetryClock clock;
 
     public UnirestWrapper(String secretKey, String workspaceKey) {
@@ -43,21 +42,9 @@ public class UnirestWrapper {
     }
 
     UnirestWrapper(String secretKey, String workspaceKey, RetryClock clock) {
-        this(secretKey, workspaceKey, null, clock);
-    }
-
-    private UnirestWrapper(String secretKey, String workspaceKey, UUID idempotencyKey, RetryClock clock) {
         this.secretKey = secretKey;
         this.workspaceKey = workspaceKey;
-        this.idempotencyKey = idempotencyKey;
         this.clock = clock;
-    }
-
-    public UnirestWrapper withIdempotencyKey(UUID idempotencyKey) {
-        if (idempotencyKey == null || idempotencyKey.version() != 4 || idempotencyKey.variant() != 2) {
-            throw new IllegalArgumentException("Idempotency key " + idempotencyKey + " is not a v4 UUID");
-        }
-        return new UnirestWrapper(secretKey, workspaceKey, idempotencyKey, clock).maxRetries(maxRetries);
     }
 
     public String stringResponse(HttpRequest request) {
@@ -67,7 +54,7 @@ public class UnirestWrapper {
 
     public byte[] binaryResponse(HttpRequest request) {
         if (isWrite(request)) {
-            request.header(IDEMPOTENCY_KEY_HEADER, (idempotencyKey != null ? idempotencyKey : UUID.randomUUID()).toString());
+            request.header(IDEMPOTENCY_KEY_HEADER, UUID.randomUUID().toString());
         }
         request.header("X-Client-Lib", "Java");
         authenticate(request, secretKey, workspaceKey);
