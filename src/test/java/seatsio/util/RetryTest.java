@@ -396,6 +396,19 @@ public class RetryTest {
         assertThat(server.getRequestCount()).isEqualTo(2);
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {429, 409})
+    public void aWriteWithAnUnknownOutcomeIsNotRetriedOnceTheKeyIsIgnored(int status) {
+        server.enqueue(executedServerError());
+        server.enqueue(keyStatus(status == 429 ? json(429, "{}") : keyInUse(), " Ignored "));
+        server.enqueue(json(200, "{}"));
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(server.getRequestCount()).isEqualTo(2);
+        assertThat(e.outcomeIsUnknown()).isTrue();
+    }
+
     @Test
     public void aServerErrorFollowedByAClientErrorThatIgnoredTheKeyKeepsTheOutcomeUnknown() {
         server.enqueue(executedServerError());

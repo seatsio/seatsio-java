@@ -260,7 +260,7 @@ The client retries a request automatically, with the same idempotency key, when:
 - the server had an internal error (`5xx`): a `GET` always, a write only when the response has `Idempotency-Key-Status: executed`, which means the server ran the write under its key and will replay or run it once on a retry;
 - the response to a `GET` was lost (for example, a connection reset). A `GET` that hits the 10-second read timeout is not retried: a query that took too long once will most likely take too long again.
 
-A write is not retried after a lost response (for example, a read timeout or a connection reset), or after a `5xx` without `Idempotency-Key-Status: executed` (for example, a `502` or `504` from a load balancer, or a `5xx` marked `ignored`). The write may have run, and if the server didn't honour the key, a retry would run it again. The client throws at once, with `outcomeIsUnknown()` set to `true`.
+A write is not retried after a lost response (for example, a read timeout or a connection reset), or after a `5xx` without `Idempotency-Key-Status: executed` (for example, a `502` or `504` from a load balancer, or a `5xx` marked `ignored`). The write may have run, and if the server didn't honour the key, a retry would run it again. The client throws at once, with `outcomeIsUnknown()` set to `true`. For the same reason, once a write may have run, the client stops retrying it as soon as a response says `Idempotency-Key-Status: ignored`, even a `429`.
 
 Other errors are not retried. A redirect on a write is not followed: it results in a `SeatsioException`.
 

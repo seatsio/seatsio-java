@@ -97,6 +97,7 @@ public class UnirestWrapper {
                 outcomeIsUnknown = outcomeIsUnknownAfter(response.get(), responseBody.get(), outcomeIsUnknown);
                 boolean serverIsBusy = serverIsBusy(response.get(), responseBody.get());
                 if (!isRetryable(request, response.get(), responseBody.get())
+                        || couldRunAWriteThatMayHaveRunAgain(request, response.get(), outcomeIsUnknown)
                         || (!serverIsBusy && retriesOfOtherFailures >= maxRetriesOfOtherFailures())
                         || !waitBeforeRetry(retryCount, retryAfterMillis(response.get()), deadline)) {
                     return processResponse(request, response.get(), responseBody.get(), outcomeIsUnknown);
@@ -140,9 +141,17 @@ public class UnirestWrapper {
         return keyStatusIs(response, "executed");
     }
 
+    private static boolean couldRunAWriteThatMayHaveRunAgain(HttpRequest request, RawResponse response, boolean outcomeIsUnknown) {
+        return isWrite(request) && outcomeIsUnknown && keyWasIgnored(response);
+    }
+
+    private static boolean keyWasIgnored(RawResponse response) {
+        return keyStatusIs(response, "ignored");
+    }
+
     private static boolean keyWasHandled(RawResponse response) {
         String status = response.getHeaders().getFirst(IDEMPOTENCY_KEY_STATUS_HEADER);
-        return status != null && !status.isBlank() && !keyStatusIs(response, "ignored");
+        return status != null && !status.isBlank() && !keyWasIgnored(response);
     }
 
     private static boolean keyStatusIs(RawResponse response, String expected) {
