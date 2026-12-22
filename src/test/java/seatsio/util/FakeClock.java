@@ -1,0 +1,18 @@
+package seatsio.util;
+
+import java.util.ArrayList;
+import java.util.List;
+
+class FakeClock implements RetryClock {
+    final List<Long> sleeps = new ArrayList<>();
+    Runnable onSleep = () -> {};
+
+    @Override
+    public void sleep(long millis) throws InterruptedException {
+        if (Thread.interrupted()) {
+            throw new InterruptedException();
+        }
+        sleeps.add(millis);
+        onSleep.run();
+    }
+}
