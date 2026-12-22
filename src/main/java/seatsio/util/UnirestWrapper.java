@@ -75,17 +75,20 @@ public class UnirestWrapper {
         for (int retryCount = 0; ; retryCount++) {
             AtomicReference<RawResponse> response = new AtomicReference<>();
             AtomicReference<byte[]> responseBody = new AtomicReference<>();
-            Throwable failure = null;
+            AtomicReference<Throwable> bodyFailure = new AtomicReference<>();
+            Throwable failure;
             try {
                 request.thenConsume(r -> {
                     response.set((RawResponse) r);
-                    responseBody.set(response.get().getContentAsBytes());
+                    try {
+                        responseBody.set(response.get().getContentAsBytes());
+                    } catch (UnirestException e) {
+                        bodyFailure.set(ioCauseOf(e));
+                    }
                 });
+                failure = bodyFailure.get();
             } catch (UnirestException e) {
-                failure = e.getCause() instanceof IOException ? e.getCause() : e;
-            }
-            if (failure == null && responseBody.get() == null) {
-                failure = new IOException("The response body could not be read in full");
+                failure = ioCauseOf(e);
             }
             if (failure != null) {
                 outcomeIsUnknown = outcomeIsUnknown || !ConnectionFailures.neverSent(failure);
@@ -107,6 +110,10 @@ public class UnirestWrapper {
                 }
             }
         }
+    }
+
+    private static Throwable ioCauseOf(UnirestException e) {
+        return e.getCause() instanceof IOException ? e.getCause() : e;
     }
 
     private static boolean outcomeIsUnknownAfter(RawResponse response, byte[] responseBody, boolean outcomeWasUnknown) {

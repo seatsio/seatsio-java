@@ -6,6 +6,7 @@ import mockwebserver3.MockWebServer;
 import mockwebserver3.QueueDispatcher;
 import mockwebserver3.RecordedRequest;
 import mockwebserver3.SocketEffect;
+import org.apache.http.ConnectionClosedException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -192,6 +193,15 @@ public class RetryTest {
         assertThat(clock.sleeps).isEmpty();
         assertThat(e.outcomeIsUnknown()).isTrue();
         assertThat(e.idempotencyKey).isNotNull();
+    }
+
+    @Test
+    public void aResponseCutOffMidBodyThrowsWithTheIOExceptionThatCutItOffAsItsCause() {
+        server.enqueue(json(200, "{\"a\": \"long enough to be cut off\"}").newBuilder().onResponseBody(SocketEffect.ShutdownConnection.INSTANCE).build());
+
+        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().stringResponse(UnirestWrapper.post(url()).body("{}")));
+
+        assertThat(e.getCause()).isInstanceOf(ConnectionClosedException.class);
     }
 
     @ParameterizedTest
