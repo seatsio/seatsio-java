@@ -1,10 +1,8 @@
 package seatsio.util;
 
-import mockwebserver3.Dispatcher;
 import mockwebserver3.MockResponse;
 import mockwebserver3.MockWebServer;
 import mockwebserver3.QueueDispatcher;
-import mockwebserver3.RecordedRequest;
 import mockwebserver3.SocketEffect;
 import org.apache.http.ConnectionClosedException;
 import org.junit.jupiter.api.AfterEach;
@@ -20,8 +18,6 @@ import java.io.IOException;
 import java.net.ConnectException;
 import java.net.ServerSocket;
 import java.net.SocketTimeoutException;
-import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
@@ -439,22 +435,16 @@ public class RetryTest {
         assertThat(e.outcomeIsUnknown()).isFalse();
     }
 
-    @Test
-    public void noRetryStartsMoreThanFiveMinutesAfterTheCallStarted() {
-        List<Long> attemptStarts = new CopyOnWriteArrayList<>();
-        server.setDispatcher(new Dispatcher() {
-            @Override
-            public MockResponse dispatch(RecordedRequest request) {
-                attemptStarts.add(clock.now);
-                clock.now += 60_000;
-                return keyInUse();
-            }
-        });
+    @ParameterizedTest
+    @MethodSource("busyResponses")
+    public void maxRetriesAboveFiveIsClampedToFive(MockResponse reply) {
+        for (int i = 0; i < 7; i++) {
+            server.enqueue(reply);
+        }
 
-        SeatsioException e = assertThrows(SeatsioException.class, () -> wrapper().maxRetries(100).stringResponse(UnirestWrapper.post(url()).body("{}")));
+        assertThrows(SeatsioException.class, () -> wrapper().maxRetries(100).stringResponse(UnirestWrapper.post(url()).body("{}")));
 
-        assertThat(attemptStarts).hasSize(5).allSatisfy(start -> assertThat(start).isLessThanOrEqualTo(300_000L));
-        assertThat(e.outcomeIsUnknown()).isTrue();
+        assertThat(server.getRequestCount()).isEqualTo(6);
     }
 
     @ParameterizedTest

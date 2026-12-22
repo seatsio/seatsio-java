@@ -30,12 +30,10 @@ public class UnirestWrapper {
     private static final Set<HttpMethod> SAFE_METHODS = Set.of(HttpMethod.GET, HttpMethod.HEAD, HttpMethod.OPTIONS, HttpMethod.TRACE);
     private static final Set<Integer> STATUSES_ANSWERED_BEFORE_THE_WRITE = Set.of(401, 403, 407);
     private static final long MAX_RETRY_AFTER_MILLIS = Duration.ofSeconds(30).toMillis();
-    private static final Duration SERVER_KEY_LIFETIME = Duration.ofMinutes(10);
-    private static final long RETRY_DEADLINE_MILLIS = SERVER_KEY_LIFETIME.dividedBy(2).toMillis();
-
+    private static final int MAX_RETRIES = 5;
     private static final int MAX_RETRIES_OF_OTHER_FAILURES = 2;
 
-    private int maxRetries = 5;
+    private int maxRetries = MAX_RETRIES;
     private final String secretKey;
     private final String workspaceKey;
     private final RetryClock clock;
@@ -69,7 +67,6 @@ public class UnirestWrapper {
     }
 
     private byte[] execute(HttpRequest request) {
-        long deadline = clock.millis() + RETRY_DEADLINE_MILLIS;
         boolean outcomeIsUnknown = false;
         int retriesOfOtherFailures = 0;
         for (int retryCount = 0; ; retryCount++) {
@@ -92,7 +89,7 @@ public class UnirestWrapper {
             }
             if (failure != null) {
                 outcomeIsUnknown = outcomeIsUnknown || !ConnectionFailures.neverSent(failure);
-                if (!isRetryable(request, failure) || retriesOfOtherFailures >= maxRetriesOfOtherFailures() || !waitBeforeRetry(retryCount, 0, deadline)) {
+                if (!isRetryable(request, failure) || retriesOfOtherFailures >= maxRetriesOfOtherFailures() || !waitBeforeRetry(retryCount, 0)) {
                     throw new SeatsioException(failure, request, outcomeIsUnknown);
                 }
                 retriesOfOtherFailures++;
@@ -102,7 +99,7 @@ public class UnirestWrapper {
                 if (!isRetryable(request, response.get(), responseBody.get())
                         || couldRunAWriteThatMayHaveRunAgain(request, response.get(), outcomeIsUnknown)
                         || (!serverIsBusy && retriesOfOtherFailures >= maxRetriesOfOtherFailures())
-                        || !waitBeforeRetry(retryCount, retryAfterMillis(response.get()), deadline)) {
+                        || !waitBeforeRetry(retryCount, retryAfterMillis(response.get()))) {
                     return processResponse(request, response.get(), responseBody.get(), outcomeIsUnknown);
                 }
                 if (!serverIsBusy) {
@@ -166,15 +163,12 @@ public class UnirestWrapper {
         return status != null && status.trim().equalsIgnoreCase(expected);
     }
 
-    private boolean waitBeforeRetry(int retryCount, long retryAfterMillis, long deadline) {
+    private boolean waitBeforeRetry(int retryCount, long retryAfterMillis) {
         if (retryCount >= maxRetries || retryAfterMillis > MAX_RETRY_AFTER_MILLIS) {
             return false;
         }
-        long backoff = (long) Math.min(Math.pow(2, retryCount + 2) * 100, RETRY_DEADLINE_MILLIS);
+        long backoff = (long) Math.pow(2, retryCount + 2) * 100;
         long delay = Math.max(backoff / 2 + ThreadLocalRandom.current().nextLong(backoff / 2 + 1), retryAfterMillis);
-        if (clock.millis() + delay > deadline) {
-            return false;
-        }
         try {
             clock.sleep(delay);
             return true;
@@ -224,7 +218,7 @@ public class UnirestWrapper {
     }
 
     public UnirestWrapper maxRetries(int maxRetries) {
-        this.maxRetries = maxRetries;
+        this.maxRetries = Math.min(maxRetries, MAX_RETRIES);
         return this;
     }
 
